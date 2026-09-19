@@ -2,7 +2,9 @@
   "app": {
     "title": "Soundscape Annotation Atelier",
     "subtitle": "Strumento di annotazione per soundscape, field recording e composizione elettroacustica.",
-    "tagline": "Companion del repo soundscape-audio-analysis."
+    "tagline": "Companion del repo soundscape-audio-analysis.",
+    "footerAuthor": "di Francesco Mariano",
+    "footerCatalogue": "Catalogo delle app"
   },
   "header": {
     "loadAudio": "Carica audio",
