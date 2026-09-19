@@ -16,6 +16,7 @@ import { APP_VERSION } from './version'
 function AppShell() {
   const { t, i18n } = useTranslation()
   const { project, loadError, clearLoadError } = useProject()
+  const inglese = i18n.language?.startsWith('en')
 
   useEffect(() => {
     document.documentElement.lang = i18n.language?.startsWith('en') ? 'en' : 'it'
@@ -62,9 +63,23 @@ function AppShell() {
           </div>
         )}
       </main>
-      <footer className="border-t border-slate-800 py-4">
-        <p className="text-center text-xs text-slate-600">
+      <footer className="border-t border-slate-800 py-4 px-4 text-center text-xs text-slate-400">
+        <p>
           Soundscape Annotation Atelier · Vers. {APP_VERSION} · companion of soundscape-audio-analysis
+        </p>
+        <p className="flex flex-wrap justify-center gap-x-4">
+          <a
+            href={inglese ? 'https://www.francescomariano.art/en/' : 'https://www.francescomariano.art/'}
+            className="inline-flex items-center min-h-11 text-slate-300 hover:text-white underline underline-offset-4 decoration-slate-600"
+          >
+            {t('app.footerAuthor')}
+          </a>
+          <a
+            href={inglese ? 'https://pwa.francescomariano.art/en' : 'https://pwa.francescomariano.art'}
+            className="inline-flex items-center min-h-11 text-slate-300 hover:text-white underline underline-offset-4 decoration-slate-600"
+          >
+            {t('app.footerCatalogue')}
+          </a>
         </p>
       </footer>
     </div>
