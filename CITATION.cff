@@ -30,5 +30,6 @@ references:
     year: 2026
     institution:
       name: "Accademia di Belle Arti di Macerata"
-    notes: "Working Paper v1.0"
-    doi: 10.5281/zenodo.20282496
+    version: "1.1"
+    notes: "Working Paper 1.1 (20 novembre 2026), con edizione inglese; il DOI concept risolve sempre all'ultima versione"
+    doi: 10.5281/zenodo.20282495

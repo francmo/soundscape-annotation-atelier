@@ -202,9 +202,9 @@ e il working paper di cui la PWA è companion:
 
 > Mariano, F. (2026). *Soundscape Annotation: workflow iterativo,
 > stratificazione interpretativa e calibrazione di una skill di
-> analisi audio in didattica AFAM*. Working Paper v1.0. Accademia
-> di Belle Arti di Macerata.
-> https://doi.org/10.5281/zenodo.20282496
+> analisi audio in didattica AFAM*. Working Paper 1.1, con edizione
+> inglese. Accademia di Belle Arti di Macerata.
+> https://doi.org/10.5281/zenodo.20282495
 
 Vedi il README della skill `soundscape-audio-analysis`
 (https://github.com/francmo/soundscape-audio-analysis)
