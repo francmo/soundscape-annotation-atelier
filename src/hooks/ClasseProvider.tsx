@@ -30,6 +30,7 @@ import {
   normalizeNickname,
   planSync,
   summarizeTerms,
+  type AnnotationRow,
   type RemoteAnnotation,
   type SyncedState,
 } from '../lib/classeDiff'
@@ -102,7 +103,7 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
         pendingRef.current = false
         const plan = planSync(annotationsRef.current, syncedRef.current)
         if (plan.upserts.length) await pushAnnotations(client, info.id, plan.upserts)
-        if (plan.deletes.length) await markDeleted(client, plan.deletes)
+        if (plan.deletes.length) await markDeleted(client, info.id, plan.deletes)
         syncedRef.current = applyPlan(syncedRef.current, plan)
       } while (pendingRef.current)
     } catch (err) {
@@ -122,29 +123,57 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
 
   const start = useCallback(
     async (client: SupabaseClient, classId: string, userId: string, nickname: string, asRole: 'teacher' | 'student') => {
+      // Prima il canale, poi la lettura dello stato. Gli eventi che arrivano nel frattempo si
+      // tengono da parte e si applicano sopra lo stato letto, così l'ingresso perde nulla.
+      stopChannel()
+      let pronto = false
+      const annotazioniInAttesa: AnnotationRow[] = []
+      const membriInAttesa: Member[] = []
+      const conMembro = (cur: Member[], m: Member) =>
+        [...cur.filter((x) => x.userId !== m.userId), m].sort((a, b) => a.joinedAt.localeCompare(b.joinedAt))
+      let segnaIscritto: () => void = () => {}
+      const iscritto = new Promise<void>((resolve) => {
+        segnaIscritto = resolve
+      })
+      channelRef.current = subscribeClass(client, classId, {
+        onAnnotation: (row) => {
+          if (!pronto) annotazioniInAttesa.push(row)
+          else setRemoteMap((cur) => applyRemoteRow(cur, row, userId))
+        },
+        onMember: (m) => {
+          if (!pronto) membriInAttesa.push(m)
+          else setMembers((cur) => conMembro(cur, m))
+        },
+        onClassClosed: () => reset('closed'),
+        onStatus: (s) => {
+          if (s === 'SUBSCRIBED') segnaIscritto()
+        },
+      })
+      // Il canale conferma l'iscrizione in qualche centinaio di millisecondi; dopo cinque
+      // secondi si va avanti comunque, e gli eventi arrivano appena il canale è pronto.
+      await Promise.race([iscritto, new Promise((resolve) => window.setTimeout(resolve, 5000))])
       const state = await fetchClassState(client, classId)
+      if (state.info.closedAt) {
+        reset('closed')
+        return
+      }
       const mine: SyncedState = {}
-      const others: Record<string, RemoteAnnotation> = {}
+      let others: Record<string, RemoteAnnotation> = {}
       for (const r of state.rows) {
         if (r.author === userId) mine[r.id] = new Date(r.updated_at).toISOString()
         else others[r.id] = fromRow(r)
       }
+      for (const r of annotazioniInAttesa) others = applyRemoteRow(others, r, userId)
+      let roster = state.members
+      for (const m of membriInAttesa) roster = conMembro(roster, m)
+      pronto = true
       syncedRef.current = mine
       setInfo(state.info)
-      setMembers(state.members)
+      setMembers(roster)
       setRemoteMap(others)
       setMe({ userId, nickname })
       setRole(asRole)
       setStatus('active')
-      stopChannel()
-      channelRef.current = subscribeClass(client, classId, {
-        onAnnotation: (row) => setRemoteMap((cur) => applyRemoteRow(cur, row, userId)),
-        onMember: (m) =>
-          setMembers((cur) =>
-            [...cur.filter((x) => x.userId !== m.userId), m].sort((a, b) => a.joinedAt.localeCompare(b.joinedAt)),
-          ),
-        onClassClosed: () => reset('closed'),
-      })
     },
     [reset, stopChannel],
   )

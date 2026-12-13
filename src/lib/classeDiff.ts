@@ -29,6 +29,8 @@ export interface RemoteAnnotation {
   termId: string
   termLabel: string
   note: string
+  /** updated_at della riga, per tenere la versione più recente. */
+  updatedAt: string
 }
 
 /** Stato inviato, con l'updatedAt dell'ultima versione mandata per ogni id locale. */
@@ -81,17 +83,21 @@ export function fromRow(row: AnnotationRow): RemoteAnnotation {
     termId: row.term_id,
     termLabel: row.term_label,
     note: row.note,
+    updatedAt: row.updated_at,
   }
 }
 
-/** Mappa delle annotazioni remote dopo un evento di Realtime. Le righe
- * dell'utente stesso e quelle cancellate restano fuori. */
+/** Mappa delle annotazioni remote dopo un evento di Realtime. Le righe dell'utente stesso
+ * e quelle cancellate restano fuori; una versione più vecchia di quella già in mappa si
+ * scarta (succede quando un evento tenuto da parte all'ingresso precede lo stato letto). */
 export function applyRemoteRow(
   current: Record<string, RemoteAnnotation>,
   row: AnnotationRow,
   myUserId: string,
 ): Record<string, RemoteAnnotation> {
   if (row.author === myUserId) return current
+  const presente = current[row.id]
+  if (!row.deleted_at && presente && Date.parse(presente.updatedAt) > Date.parse(row.updated_at)) return current
   const next = { ...current }
   if (row.deleted_at) delete next[row.id]
   else next[row.id] = fromRow(row)

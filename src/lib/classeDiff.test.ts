@@ -73,6 +73,30 @@ describe('toRow', () => {
   })
 })
 
+describe('applyRemoteRow, versioni', () => {
+  it('scarta una versione più vecchia di quella in mappa', () => {
+    const recente = applyRemoteRow({}, row('x', 'altro', { updated_at: '2026-12-13T12:00:00Z', note: 'nuova' }), 'io')
+    const dopo = applyRemoteRow(recente, row('x', 'altro', { updated_at: '2026-12-13T11:00:00Z', note: 'vecchia' }), 'io')
+    expect(dopo).toBe(recente)
+    expect(dopo.x.note).toBe('nuova')
+  })
+
+  it('applica la cancellazione anche con un updated_at più vecchio', () => {
+    const recente = applyRemoteRow({}, row('x', 'altro', { updated_at: '2026-12-13T12:00:00Z' }), 'io')
+    const dopo = applyRemoteRow(
+      recente,
+      row('x', 'altro', { updated_at: '2026-12-13T11:00:00Z', deleted_at: '2026-12-13T12:30:00Z' }),
+      'io',
+    )
+    expect(dopo).toEqual({})
+  })
+
+  it('tiene updatedAt nella forma letta dalla riga', () => {
+    const dopo = applyRemoteRow({}, row('x', 'altro', { updated_at: '2026-12-13T12:00:00.123+00:00' }), 'io')
+    expect(dopo.x.updatedAt).toBe('2026-12-13T12:00:00.123+00:00')
+  })
+})
+
 describe('applyRemoteRow', () => {
   it('aggiunge le righe degli altri e ignora le proprie', () => {
     const dopo = applyRemoteRow({}, row('x', 'altro'), 'io')
