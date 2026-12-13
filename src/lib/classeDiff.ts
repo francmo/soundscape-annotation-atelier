@@ -1,7 +1,6 @@
-// Logica pura della classe d'ascolto condivisa: confronto fra le annotazioni locali e
+// Logica pura della classe d'ascolto condivisa, cioè confronto fra le annotazioni locali e
 // quelle già inviate a Supabase, conversione da e verso le righe della tabella,
-// colori dei partecipanti e riepilogo dei termini. Nessuna dipendenza da Supabase,
-// così si prova con vitest.
+// colori dei partecipanti e riepilogo dei termini. Codice puro, provato con vitest.
 import type { Annotation, TaxonomyId } from '../types/annotation'
 
 /** Riga della tabella public.annotations, come la restituisce Supabase. */
@@ -32,7 +31,7 @@ export interface RemoteAnnotation {
   note: string
 }
 
-/** Stato inviato: per ogni id locale, l'updatedAt dell'ultima versione mandata. */
+/** Stato inviato, con l'updatedAt dell'ultima versione mandata per ogni id locale. */
 export type SyncedState = Record<string, string>
 
 export interface SyncPlan {
@@ -150,7 +149,7 @@ export function normalizeCode(input: string): string | null {
   return CODE_RE.test(c) ? c : null
 }
 
-/** Soprannome ripulito: da 1 a 24 caratteri, spazi compressi. */
+/** Soprannome ripulito, da 1 a 24 caratteri con gli spazi compressi. */
 export function normalizeNickname(input: string): string | null {
   const n = input.replace(/\s+/g, ' ').trim()
   if (!n) return null

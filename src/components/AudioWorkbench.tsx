@@ -19,7 +19,7 @@ export default function AudioWorkbench() {
   const wsRef = useRef<WaveSurfer | null>(null)
   const regionsRef = useRef<RegionsPlugin | null>(null)
   const selectionRegionRef = useRef<Region | null>(null)
-  // Vero mentre l'effetto di sincronizzazione aggiunge regioni dal codice: addRegion emette
+  // Vero mentre l'effetto di sincronizzazione aggiunge regioni dal codice. addRegion emette
   // 'region-created' in modo sincrono, prima che la regione riceva il suo data, e il gestore
   // della selezione la scambierebbe per un trascinamento dell'utente.
   const programmaticRef = useRef(false)

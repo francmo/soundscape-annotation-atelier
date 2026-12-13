@@ -9,8 +9,8 @@ interface Props {
   onClose: () => void
 }
 
-/** Finestra della classe d'ascolto condivisa: crea o entra, poi partecipanti e
- * termini usati dalla classe. I dati passano da Supabase solo per annotazioni e
+/** Finestra della classe d'ascolto condivisa (crea o entra, poi partecipanti e
+ * termini usati dalla classe). I dati passano da Supabase solo per annotazioni e
  * soprannomi; l'audio resta sul dispositivo. */
 export default function ClassePanel({ open, onClose }: Props) {
   if (!open) return null

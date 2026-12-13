@@ -174,8 +174,9 @@ create policy "owner creates a class" on public.classes
   for insert to authenticated with check (owner = (select auth.uid()));
 create policy "owner deletes the class" on public.classes
   for delete to authenticated using (owner = (select auth.uid()));
--- Nessuna politica di update e di delete sulle annotazioni altrui: la chiusura passa da
--- close_class (security definer), che controlla il proprietario nella clausola where.
+-- Sulle annotazioni l'update spetta al solo autore e la cancellazione è logica (deleted_at).
+-- La chiusura della classe passa da close_class (security definer), che controlla il
+-- proprietario nella clausola where.
 
 create policy "participants read the roster" on public.members
   for select to authenticated using (public.is_class_participant(class_id));

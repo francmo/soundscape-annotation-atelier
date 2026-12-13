@@ -1,7 +1,7 @@
 // Accesso a Supabase per la classe d'ascolto condivisa. supabase-js si carica con un
 // import dinamico alla prima apertura della classe, così il bundle iniziale resta com'è.
-// URL e chiave pubblicabile vengono dall'ambiente di build: sono dati pubblici del
-// progetto, e la protezione dei dati sta nelle politiche RLS del database
+// URL e chiave pubblicabile vengono dall'ambiente di build e sono dati pubblici del
+// progetto; la protezione dei dati sta nelle politiche RLS del database
 // (supabase/migrations/0001_classe.sql). La chiave segreta non entra mai nel client.
 import type { RealtimeChannel, SupabaseClient } from '@supabase/supabase-js'
 import type { Annotation } from '../types/annotation'
@@ -10,7 +10,7 @@ import { toRow, type AnnotationRow } from './classeDiff'
 const URL = import.meta.env.VITE_SUPABASE_URL as string | undefined
 const KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string | undefined
 
-/** Vero quando la build ha URL e chiave: senza, la classe non compare. */
+/** Vero quando la build ha URL e chiave, le due condizioni perché la classe compaia. */
 export function classeConfigured(): boolean {
   return Boolean(URL && KEY)
 }
@@ -29,7 +29,7 @@ export function getClient(): Promise<SupabaseClient> {
   return clientPromise
 }
 
-/** Sessione anonima: riusa quella salvata nel browser o ne apre una nuova. */
+/** Sessione anonima, quella salvata nel browser oppure una nuova. */
 export async function ensureUser(client: SupabaseClient): Promise<string> {
   const { data } = await client.auth.getSession()
   if (data.session?.user) return data.session.user.id
@@ -94,7 +94,7 @@ export async function leaveClass(client: SupabaseClient, classId: string, userId
   if (error) throw error
 }
 
-/** Stato iniziale della classe: dati, partecipanti, annotazioni vive. */
+/** Stato iniziale della classe, cioè dati, partecipanti e annotazioni vive. */
 export async function fetchClassState(
   client: SupabaseClient,
   classId: string,
@@ -139,7 +139,7 @@ export interface ClassHandlers {
   onStatus?: (status: string) => void
 }
 
-/** Canale Realtime della classe: annotazioni, partecipanti e chiusura. Supabase
+/** Canale Realtime della classe, con annotazioni, partecipanti e chiusura. Supabase
  * applica le politiche RLS a ogni evento, quindi arriva solo ciò che l'utente può leggere. */
 export function subscribeClass(client: SupabaseClient, classId: string, h: ClassHandlers): RealtimeChannel {
   return client
