@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import { FolderOpen, Trash2, X } from 'lucide-react'
 import type { AnnotationProject } from '../types/annotation'
@@ -16,7 +17,9 @@ interface Props {
  * a leggere IndexedDB (setState solo nel callback asincrono, mai nel corpo). */
 export default function ProjectsList({ open, onClose }: Props) {
   if (!open) return null
-  return <ProjectsListDialog onClose={onClose} />
+  // La finestra va nel body con un portale. L'intestazione dell'app ha backdrop-blur, che fa
+  // da riferimento agli elementi fixed e la terrebbe nella sua fascia.
+  return createPortal(<ProjectsListDialog onClose={onClose} />, document.body)
 }
 
 const byMostRecent = (a: AnnotationProject, b: AnnotationProject) => (b.metadata.startedAt > a.metadata.startedAt ? 1 : -1)
