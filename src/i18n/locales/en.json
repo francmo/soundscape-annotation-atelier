@@ -224,7 +224,7 @@
     "join": "Join",
     "joinHint": "Open the same audio file as the teacher first, the Atelier checks that it is identical.",
     "connecting": "Connecting...",
-    "privacy": "The audio stays on your device. Only annotations and nicknames go to the database, deleted when the class closes and in any case after 30 days.",
+    "privacy": "The audio stays on your device. The database stores the class title, the audio file's fingerprint, nicknames and annotations. Annotations are deleted when the class closes and everything else within two days; a class left open is deleted after 30 days.",
     "inClass": "Class in progress",
     "members_one": "{{count}} participant",
     "members_other": "{{count}} participants",

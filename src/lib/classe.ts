@@ -1,5 +1,6 @@
 // Accesso a Supabase per la classe d'ascolto condivisa. supabase-js si carica con un
-// import dinamico alla prima apertura della classe, così il bundle iniziale resta com'è.
+// import dinamico quando si crea una classe o si entra, così la libreria resta fuori dal
+// bundle iniziale.
 // URL e chiave pubblicabile vengono dall'ambiente di build e sono dati pubblici del
 // progetto; la protezione dei dati sta nelle politiche RLS del database
 // (supabase/migrations/0001_classe.sql). La chiave segreta non entra mai nel client.
@@ -29,10 +30,15 @@ export function getClient(): Promise<SupabaseClient> {
   return clientPromise
 }
 
-/** Sessione anonima, quella salvata nel browser oppure una nuova. */
+/** Sessione anonima, quella salvata nel browser se il server la riconosce ancora (la
+ * pulizia quotidiana toglie gli utenti anonimi dopo 30 giorni), altrimenti una nuova. */
 export async function ensureUser(client: SupabaseClient): Promise<string> {
   const { data } = await client.auth.getSession()
-  if (data.session?.user) return data.session.user.id
+  if (data.session) {
+    const { data: u, error } = await client.auth.getUser()
+    if (!error && u.user) return u.user.id
+    await client.auth.signOut({ scope: 'local' })
+  }
   const { data: signed, error } = await client.auth.signInAnonymously()
   if (error || !signed.user) throw error ?? new Error('accesso anonimo non riuscito')
   return signed.user.id
@@ -44,6 +50,7 @@ export interface ClassInfo {
   title: string
   audioSha256: string
   owner: string
+  closedAt: string | null
 }
 
 export interface Member {
@@ -108,26 +115,34 @@ export async function fetchClassState(
   if (m.error) throw m.error
   if (a.error) throw a.error
   return {
-    info: { id: k.data.id, code: k.data.code, title: k.data.title, audioSha256: k.data.audio_sha256, owner: k.data.owner },
+    info: {
+      id: k.data.id,
+      code: k.data.code,
+      title: k.data.title,
+      audioSha256: k.data.audio_sha256,
+      owner: k.data.owner,
+      closedAt: k.data.closed_at,
+    },
     members: (m.data ?? []).map((x) => ({ userId: x.user_id, nickname: x.nickname, joinedAt: x.joined_at })),
     rows: (a.data ?? []) as AnnotationRow[],
   }
 }
 
-/** Invia annotazioni nuove o cambiate (upsert sull'id locale). */
+/** Invia annotazioni nuove o cambiate (upsert sulla coppia classe e id locale). */
 export async function pushAnnotations(client: SupabaseClient, classId: string, items: Annotation[]): Promise<void> {
   if (items.length === 0) return
   const rows = items.map((a) => ({ ...toRow(a, classId), updated_at: a.updatedAt, deleted_at: null }))
-  const { error } = await client.from('annotations').upsert(rows, { onConflict: 'id' })
+  const { error } = await client.from('annotations').upsert(rows, { onConflict: 'class_id,id' })
   if (error) throw error
 }
 
 /** Segna come cancellate le annotazioni tolte in locale (cancellazione logica). */
-export async function markDeleted(client: SupabaseClient, ids: string[]): Promise<void> {
+export async function markDeleted(client: SupabaseClient, classId: string, ids: string[]): Promise<void> {
   if (ids.length === 0) return
   const { error } = await client
     .from('annotations')
     .update({ deleted_at: new Date().toISOString() })
+    .eq('class_id', classId)
     .in('id', ids)
   if (error) throw error
 }

@@ -2,8 +2,9 @@
 -- Un docente crea una classe su un brano (identificato dall'impronta SHA-256
 -- dell'audio, che resta sui dispositivi); gli studenti entrano con un codice e un
 -- soprannome; le annotazioni di ciascuno arrivano agli altri in tempo reale.
--- In Supabase vanno solo annotazioni e soprannomi. Tutti gli accessi passano da
--- utenti anonimi di Supabase Auth (ruolo authenticated) e dalle politiche RLS.
+-- In Supabase vanno titolo e codice della classe, impronta dell'audio, identificativi
+-- anonimi, soprannomi e annotazioni; l'audio resta sui dispositivi. Tutti gli accessi
+-- passano da utenti anonimi di Supabase Auth (ruolo authenticated) e dalle politiche RLS.
 
 -- Tabelle -------------------------------------------------------------------
 
@@ -25,13 +26,14 @@ create table public.members (
   primary key (class_id, user_id)
 );
 
--- L'id è quello dell'annotazione nell'Atelier (uuid v4), così le modifiche locali
--- aggiornano la stessa riga. La cancellazione è logica (deleted_at), così viaggia come
+-- L'id è quello dell'annotazione nell'Atelier (uuid v4) e la chiave è la coppia
+-- (classe, id), così le modifiche locali aggiornano la stessa riga e la stessa annotazione
+-- può stare in due classi senza passare dall'una all'altra. La cancellazione è logica (deleted_at), così viaggia come
 -- UPDATE e passa dal filtro per classe e dalle politiche RLS di chi ascolta. Un evento
 -- DELETE filtrato su class_id arriva solo con replica identity full, e Realtime non
 -- applica le politiche RLS agli eventi DELETE (documentazione di Postgres Changes).
 create table public.annotations (
-  id uuid primary key,
+  id uuid not null,
   class_id uuid not null references public.classes (id) on delete cascade,
   author uuid not null default auth.uid() references auth.users (id) on delete cascade,
   start_sec double precision not null check (start_sec >= 0),
@@ -42,10 +44,9 @@ create table public.annotations (
   note text not null default '' check (char_length(note) <= 1000),
   color text not null check (color ~ '^#[0-9a-fA-F]{6}$'),
   updated_at timestamptz not null default now(),
-  deleted_at timestamptz
+  deleted_at timestamptz,
+  primary key (class_id, id)
 );
-
-create index annotations_class_id_idx on public.annotations (class_id);
 create index members_user_id_idx on public.members (user_id);
 
 -- Funzioni d'appoggio ---------------------------------------------------------
@@ -126,7 +127,7 @@ begin
   if not found then
     raise exception 'class not found or closed' using errcode = 'P0002';
   end if;
-  if k.audio_sha256 <> lower(trim(p_audio_sha256)) then
+  if p_audio_sha256 is null or k.audio_sha256 is distinct from lower(trim(p_audio_sha256)) then
     raise exception 'audio does not match this class' using errcode = '22023';
   end if;
   insert into public.members (class_id, user_id, nickname)
@@ -180,8 +181,10 @@ alter table public.classes enable row level security;
 alter table public.members enable row level security;
 alter table public.annotations enable row level security;
 
+-- Il proprietario legge la classe anche prima della propria iscrizione, perché l'insert
+-- con returning di create_class controlla la riga nuova con questa politica.
 create policy "participants read their class" on public.classes
-  for select to authenticated using (public.is_class_participant(id));
+  for select to authenticated using (owner = (select auth.uid()) or public.is_class_participant(id));
 create policy "owner creates a class" on public.classes
   for insert to authenticated with check (owner = (select auth.uid()));
 create policy "owner deletes the class" on public.classes
@@ -232,5 +235,10 @@ select cron.schedule(
     where (closed_at is not null and closed_at < now() - interval '1 day')
        or created_at < now() - interval '30 days';
     delete from public.annotations where deleted_at is not null and deleted_at < now() - interval '1 day';
+    -- Supabase tiene gli utenti anonimi finché non si cancellano. Escono quelli creati da
+    -- più di 30 giorni e senza iscrizioni a classi ancora presenti.
+    delete from auth.users u
+    where u.is_anonymous is true and u.created_at < now() - interval '30 days'
+      and not exists (select 1 from public.members m where m.user_id = u.id);
   $$
 );

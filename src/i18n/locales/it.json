@@ -224,7 +224,7 @@
     "join": "Entra",
     "joinHint": "Apri prima lo stesso file audio del docente, l'Atelier controlla che sia identico.",
     "connecting": "Collegamento...",
-    "privacy": "L'audio resta sul tuo dispositivo. Nel database vanno solo le annotazioni e i soprannomi, cancellati alla chiusura della classe e comunque dopo 30 giorni.",
+    "privacy": "L'audio resta sul tuo dispositivo. Nel database vanno il titolo della classe, l'impronta del file audio, i soprannomi e le annotazioni. Le annotazioni si cancellano alla chiusura della classe e il resto entro due giorni; una classe lasciata aperta si cancella dopo 30 giorni.",
     "inClass": "Classe in corso",
     "members_one": "{{count}} partecipante",
     "members_other": "{{count}} partecipanti",
