@@ -96,7 +96,7 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
     }
     syncingRef.current = true
     try {
-      // Un ciclo invece di una chiamata ricorsiva: le modifiche arrivate durante
+      // Un ciclo invece di una chiamata ricorsiva, così le modifiche arrivate durante
       // l'invio si mandano nel giro successivo.
       do {
         pendingRef.current = false
