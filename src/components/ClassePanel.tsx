@@ -31,9 +31,24 @@ function ClasseDialog({ onClose }: { onClose: () => void }) {
   const field =
     'w-full px-3 py-2 rounded-md bg-slate-950 border border-slate-800 text-sm text-slate-100 focus:outline-none focus:border-emerald-500'
   const busy = classe.status === 'connecting'
+  // Chiusura e uscita in corso, per evitare il doppio invio.
+  const [inCorso, setInCorso] = useState(false)
+  const chiudiFinestra = () => {
+    classe.clearError()
+    onClose()
+  }
+  const esegui = async (azione: () => Promise<void>) => {
+    setInCorso(true)
+    try {
+      await azione()
+    } finally {
+      setInCorso(false)
+    }
+  }
+  const esistenti = project?.annotations.length ?? 0
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm grid place-items-center p-4" onClick={onClose}>
+    <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm grid place-items-center p-4" onClick={chiudiFinestra}>
       <div
         className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-xl shadow-2xl max-h-[90vh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
@@ -45,7 +60,7 @@ function ClasseDialog({ onClose }: { onClose: () => void }) {
             <Radio className="w-5 h-5 text-emerald-400" />
             {t('classe.title')}
           </h2>
-          <button onClick={onClose} className="text-slate-500 hover:text-white" aria-label={t('classe.closeDialog')}>
+          <button onClick={chiudiFinestra} className="text-slate-500 hover:text-white" aria-label={t('classe.closeDialog')}>
             <X className="w-5 h-5" />
           </button>
         </header>
@@ -113,12 +128,27 @@ function ClasseDialog({ onClose }: { onClose: () => void }) {
                 <p className="text-xs text-slate-500">{t('classe.joinHint')}</p>
               </section>
 
+              {esistenti > 0 && (
+                <p className="text-xs text-amber-300 leading-relaxed" data-testid="classe-share-existing">
+                  {t('classe.shareExisting', { count: esistenti })}
+                </p>
+              )}
               <p className="text-xs text-slate-500 leading-relaxed">{t('classe.privacy')}</p>
             </>
           )}
 
           {classe.status === 'active' && classe.info && (
             <>
+              {classe.projectChanged && (
+                <p role="status" className="text-sm text-amber-300 bg-amber-950/40 border border-amber-800 rounded-md px-3 py-2">
+                  {t('classe.projectChanged')}
+                </p>
+              )}
+              {classe.offline && (
+                <p role="status" className="text-sm text-amber-300 bg-amber-950/40 border border-amber-800 rounded-md px-3 py-2">
+                  {t('classe.offline')}
+                </p>
+              )}
               <div className="flex items-baseline justify-between gap-4">
                 <div className="min-w-0">
                   <p className="text-xs uppercase tracking-wide text-slate-400">{t('classe.inClass')}</p>
@@ -126,7 +156,11 @@ function ClasseDialog({ onClose }: { onClose: () => void }) {
                 </div>
                 <div className="text-right">
                   <p className="text-xs uppercase tracking-wide text-slate-400">{t('classe.code')}</p>
-                  <p className="font-mono text-2xl tracking-[0.3em] text-emerald-300" data-testid="classe-code">
+                  <p
+                    className="font-mono text-2xl tracking-[0.3em] text-emerald-300"
+                    data-testid="classe-code"
+                    data-class-id={classe.info.id}
+                  >
                     {classe.info.code}
                   </p>
                 </div>
@@ -191,16 +225,20 @@ function ClasseDialog({ onClose }: { onClose: () => void }) {
         <footer className="flex items-center justify-end gap-2 px-5 py-4 border-t border-slate-800">
           {classe.status === 'active' && classe.role === 'teacher' && (
             <button
-              onClick={() => void classe.close()}
-              className="px-3 py-1.5 rounded-md text-sm font-medium bg-rose-700 hover:bg-rose-600 transition-colors"
+              onClick={() => {
+                if (window.confirm(t('classe.closeConfirm'))) void esegui(classe.close)
+              }}
+              disabled={inCorso}
+              className="px-3 py-1.5 rounded-md text-sm font-medium bg-rose-700 hover:bg-rose-600 disabled:opacity-50 transition-colors"
             >
               {t('classe.closeClass')}
             </button>
           )}
           {classe.status === 'active' && classe.role === 'student' && (
             <button
-              onClick={() => void classe.leave()}
-              className="px-3 py-1.5 rounded-md text-sm font-medium bg-slate-800 hover:bg-slate-700 transition-colors"
+              onClick={() => void esegui(classe.leave)}
+              disabled={inCorso}
+              className="px-3 py-1.5 rounded-md text-sm font-medium bg-slate-800 hover:bg-slate-700 disabled:opacity-50 transition-colors"
             >
               {t('classe.leave')}
             </button>
@@ -214,7 +252,7 @@ function ClasseDialog({ onClose }: { onClose: () => void }) {
             </button>
           )}
           <button
-            onClick={onClose}
+            onClick={chiudiFinestra}
             className="px-3 py-1.5 rounded-md text-sm font-medium bg-slate-800 hover:bg-slate-700 transition-colors"
           >
             {t('classe.closeDialog')}
