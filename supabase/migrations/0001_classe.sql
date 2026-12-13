@@ -26,8 +26,10 @@ create table public.members (
 );
 
 -- L'id è quello dell'annotazione nell'Atelier (uuid v4), così le modifiche locali
--- aggiornano la stessa riga. La cancellazione è logica (deleted_at) perché gli eventi
--- UPDATE di Realtime passano dal filtro per classe, quelli DELETE no.
+-- aggiornano la stessa riga. La cancellazione è logica (deleted_at), così viaggia come
+-- UPDATE e passa dal filtro per classe e dalle politiche RLS di chi ascolta. Un evento
+-- DELETE filtrato su class_id arriva solo con replica identity full, e Realtime non
+-- applica le politiche RLS agli eventi DELETE (documentazione di Postgres Changes).
 create table public.annotations (
   id uuid primary key,
   class_id uuid not null references public.classes (id) on delete cascade,
@@ -161,6 +163,16 @@ grant execute on function public.is_class_participant(uuid) to authenticated;
 grant execute on function public.create_class(text, text, text) to authenticated;
 grant execute on function public.join_class(text, text, text) to authenticated;
 grant execute on function public.close_class(uuid) to authenticated;
+
+-- Permessi sulle tabelle ----------------------------------------------------------
+
+-- Il ruolo authenticated (anche gli utenti anonimi di Supabase Auth) riceve solo le
+-- operazioni che il client usa; le righe le decidono le politiche RLS qui sotto.
+-- Realtime vuole il permesso select per mandare gli eventi a chi ascolta.
+revoke all on public.classes, public.members, public.annotations from anon, authenticated;
+grant select, insert, delete on public.classes to authenticated;
+grant select, insert, delete on public.members to authenticated;
+grant select, insert, update on public.annotations to authenticated;
 
 -- Regole di accesso per riga --------------------------------------------------
 
