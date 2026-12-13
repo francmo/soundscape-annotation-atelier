@@ -7,6 +7,7 @@ import {
   normalizeCode,
   normalizeNickname,
   planSync,
+  reconcileOnJoin,
   summarizeTerms,
   toRow,
   type AnnotationRow,
@@ -81,14 +82,24 @@ describe('applyRemoteRow, versioni', () => {
     expect(dopo.x.note).toBe('nuova')
   })
 
-  it('applica la cancellazione anche con un updated_at più vecchio', () => {
+  it('scarta una rimozione più vecchia della versione in mappa', () => {
     const recente = applyRemoteRow({}, row('x', 'altro', { updated_at: '2026-12-13T12:00:00Z' }), 'io')
     const dopo = applyRemoteRow(
       recente,
-      row('x', 'altro', { updated_at: '2026-12-13T11:00:00Z', deleted_at: '2026-12-13T12:30:00Z' }),
+      row('x', 'altro', { updated_at: '2026-12-13T11:00:00Z', deleted_at: '2026-12-13T11:00:00Z' }),
       'io',
     )
-    expect(dopo).toEqual({})
+    expect(dopo).toBe(recente)
+  })
+
+  it('tiene la rimozione come segnaposto, e una versione viva più vecchia resta fuori', () => {
+    const viva = applyRemoteRow({}, row('x', 'altro', { updated_at: '2026-12-13T11:00:00Z' }), 'io')
+    const tolta = applyRemoteRow(viva, row('x', 'altro', { updated_at: '2026-12-13T12:00:00Z', deleted_at: '2026-12-13T12:00:00Z' }), 'io')
+    expect(tolta.x.deleted).toBe(true)
+    const ritardo = applyRemoteRow(tolta, row('x', 'altro', { updated_at: '2026-12-13T11:30:00Z' }), 'io')
+    expect(ritardo).toBe(tolta)
+    const ripristino = applyRemoteRow(tolta, row('x', 'altro', { updated_at: '2026-12-13T13:00:00Z' }), 'io')
+    expect(ripristino.x.deleted).toBeUndefined()
   })
 
   it('tiene updatedAt nella forma letta dalla riga', () => {
@@ -106,8 +117,9 @@ describe('applyRemoteRow', () => {
 
   it('toglie le righe cancellate', () => {
     const prima = applyRemoteRow({}, row('x', 'altro'), 'io')
-    const dopo = applyRemoteRow(prima, row('x', 'altro', { deleted_at: '2026-12-13T11:00:00Z' }), 'io')
-    expect(dopo).toEqual({})
+    const dopo = applyRemoteRow(prima, row('x', 'altro', { deleted_at: '2026-12-13T11:00:00Z', updated_at: '2026-12-13T11:00:00Z' }), 'io')
+    expect(Object.keys(dopo)).toEqual(['x'])
+    expect(dopo.x.deleted).toBe(true)
   })
 })
 
@@ -144,5 +156,29 @@ describe('normalizeCode e normalizeNickname', () => {
     expect(normalizeNickname('  Giulia   B. ')).toBe('Giulia B.')
     expect(normalizeNickname('   ')).toBeNull()
     expect(normalizeNickname('x'.repeat(40))).toHaveLength(24)
+  })
+})
+
+describe('reconcileOnJoin', () => {
+  it('lascia nella classe le proprie annotazioni assenti dal progetto locale', () => {
+    const righe = [row('mia-vecchia', 'io'), row('mia-anche-qui', 'io'), row('sua', 'altro')]
+    const { synced, others } = reconcileOnJoin([ann('mia-anche-qui', 't-locale')], righe, 'io')
+    expect(synced).toEqual({ 'mia-anche-qui': 't-locale' })
+    expect(Object.keys(others)).toEqual(['sua'])
+    // Con lo stato così ricostruito il primo invio non segna nulla come cancellato.
+    expect(planSync([ann('mia-anche-qui', 't-locale')], synced)).toEqual({ upserts: [], deletes: [] })
+  })
+
+  it('rimanda una propria annotazione rimossa sul server ma ancora presente nel progetto', () => {
+    const righe = [row('a', 'io', { deleted_at: '2026-12-13T11:00:00Z' })]
+    const { synced } = reconcileOnJoin([ann('a', 't1')], righe, 'io')
+    expect(synced).toEqual({})
+    expect(planSync([ann('a', 't1')], synced).upserts.map((a) => a.id)).toEqual(['a'])
+  })
+
+  it('porta le rimozioni degli altri come segnaposto', () => {
+    const righe = [row('b', 'altro', { deleted_at: '2026-12-13T11:00:00Z', updated_at: '2026-12-13T11:00:00Z' })]
+    const { others } = reconcileOnJoin([], righe, 'io')
+    expect(others.b.deleted).toBe(true)
   })
 })
