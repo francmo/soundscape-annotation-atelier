@@ -7,8 +7,8 @@ authors:
   - family-names: Mariano
     given-names: Francesco
     orcid: "https://orcid.org/0009-0003-4718-3633"
-version: 2.1.1
-date-released: 2026-09-01
+version: 2.1.2
+date-released: 2026-12-13
 license: Apache-2.0
 url: "https://atelier.francescomariano.art/"
 repository-code: "https://github.com/francmo/soundscape-annotation-atelier"
