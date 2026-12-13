@@ -124,7 +124,8 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
   const start = useCallback(
     async (client: SupabaseClient, classId: string, userId: string, nickname: string, asRole: 'teacher' | 'student') => {
       // Prima il canale, poi la lettura dello stato. Gli eventi che arrivano nel frattempo si
-      // tengono da parte e si applicano sopra lo stato letto, così l'ingresso perde nulla.
+      // tengono da parte e si applicano sopra lo stato letto, così chi entra riceve anche le
+      // modifiche fatte nel frattempo.
       stopChannel()
       let pronto = false
       const annotazioniInAttesa: AnnotationRow[] = []
