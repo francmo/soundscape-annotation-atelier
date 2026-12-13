@@ -3,7 +3,7 @@
 -- dell'audio, che resta sui dispositivi); gli studenti entrano con un codice e un
 -- soprannome; le annotazioni di ciascuno arrivano agli altri in tempo reale.
 -- In Supabase vanno titolo e codice della classe, impronta dell'audio, identificativi
--- anonimi, soprannomi e annotazioni; l'audio resta sui dispositivi. Tutti gli accessi
+-- anonimi, soprannomi, annotazioni con le note e date; l'audio resta sui dispositivi. Tutti gli accessi
 -- passano da utenti anonimi di Supabase Auth (ruolo authenticated) e dalle politiche RLS.
 
 -- Tabelle -------------------------------------------------------------------
@@ -122,8 +122,11 @@ begin
   if (select auth.uid()) is null then
     raise exception 'not authenticated' using errcode = '28000';
   end if;
+  -- Il blocco condiviso sulla riga della classe aspetta una chiusura in corso, e la chiusura
+  -- aspetta la fine di questo ingresso, così nessuno entra in una classe appena chiusa.
   select * into k from public.classes c
-  where c.code = upper(trim(p_code)) and c.closed_at is null;
+  where c.code = upper(trim(p_code)) and c.closed_at is null
+  for share;
   if not found then
     raise exception 'class not found or closed' using errcode = 'P0002';
   end if;
@@ -139,7 +142,7 @@ $$;
 
 -- Chiusura da parte del docente. Le annotazioni si cancellano subito, la classe resta
 -- segnata come chiusa (così i partecipanti ricevono l'evento) e la pulizia
--- quotidiana la toglie il giorno dopo, con i soprannomi.
+-- quotidiana la toglie quando è chiusa da più di un giorno, con i soprannomi.
 create or replace function public.close_class(p_class_id uuid)
 returns void
 language plpgsql
@@ -156,6 +159,30 @@ begin
 end;
 $$;
 
+-- Guardia sulle annotazioni, prima di ogni insert e update. Classe, id e autore restano
+-- quelli della prima scrittura, la classe deve essere aperta e updated_at lo scrive il
+-- database, così le versioni seguono un solo orologio. Il blocco condiviso sulla riga della
+-- classe mette in fila scrittura e chiusura, che aggiorna quella riga e poi cancella le
+-- annotazioni. security definer perché il blocco chiede un permesso che il client non ha.
+create or replace function public.annotations_guard()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if tg_op = 'UPDATE' and (new.class_id <> old.class_id or new.id <> old.id or new.author <> old.author) then
+    raise exception 'class, id and author of an annotation are fixed' using errcode = '42501';
+  end if;
+  perform 1 from public.classes k where k.id = new.class_id and k.closed_at is null for share;
+  if not found then
+    raise exception 'class not found or closed' using errcode = 'P0002';
+  end if;
+  new.updated_at := now();
+  return new;
+end;
+$$;
+
 revoke all on function public.is_class_participant(uuid) from public, anon;
 revoke all on function public.create_class(text, text, text) from public, anon;
 revoke all on function public.join_class(text, text, text) from public, anon;
@@ -169,10 +196,14 @@ grant execute on function public.close_class(uuid) to authenticated;
 
 -- Il ruolo authenticated (anche gli utenti anonimi di Supabase Auth) riceve solo le
 -- operazioni che il client usa; le righe le decidono le politiche RLS qui sotto.
--- Realtime vuole il permesso select per mandare gli eventi a chi ascolta.
+-- Realtime vuole il permesso select per mandare gli eventi a chi ascolta. Su classes e
+-- members si inseriscono solo le colonne che scrive create_class; proprietario, iscritto e
+-- date vengono dai valori predefiniti.
 revoke all on public.classes, public.members, public.annotations from anon, authenticated;
-grant select, insert, delete on public.classes to authenticated;
-grant select, insert, delete on public.members to authenticated;
+grant select on public.classes to authenticated;
+grant insert (code, title, audio_sha256) on public.classes to authenticated;
+grant select, delete on public.members to authenticated;
+grant insert (class_id, nickname) on public.members to authenticated;
 grant select, insert, update on public.annotations to authenticated;
 
 -- Regole di accesso per riga --------------------------------------------------
@@ -187,11 +218,10 @@ create policy "participants read their class" on public.classes
   for select to authenticated using (owner = (select auth.uid()) or public.is_class_participant(id));
 create policy "owner creates a class" on public.classes
   for insert to authenticated with check (owner = (select auth.uid()));
-create policy "owner deletes the class" on public.classes
-  for delete to authenticated using (owner = (select auth.uid()));
--- Sulle annotazioni l'update spetta al solo autore e la cancellazione è logica (deleted_at).
--- La chiusura della classe passa da close_class (security definer), che controlla il
--- proprietario nella clausola where.
+-- La chiusura passa da close_class (security definer), che controlla il proprietario nella
+-- clausola where; la pulizia quotidiana toglie le righe delle classi.
+-- Sulle annotazioni l'update spetta al solo autore e la cancellazione è logica (deleted_at);
+-- la guardia annotations_guard tiene ferme classe, id e autore e vuole la classe aperta.
 
 create policy "participants read the roster" on public.members
   for select to authenticated using (public.is_class_participant(class_id));
@@ -217,6 +247,9 @@ create policy "authors edit their annotations" on public.annotations
   using (author = (select auth.uid()))
   with check (author = (select auth.uid()) and public.is_class_participant(class_id));
 
+create trigger annotations_guard before insert or update on public.annotations
+  for each row execute function public.annotations_guard();
+
 -- Tempo reale -------------------------------------------------------------------
 
 alter publication supabase_realtime add table public.annotations;
@@ -236,9 +269,13 @@ select cron.schedule(
        or created_at < now() - interval '30 days';
     delete from public.annotations where deleted_at is not null and deleted_at < now() - interval '1 day';
     -- Supabase tiene gli utenti anonimi finché non si cancellano. Escono quelli creati da
-    -- più di 30 giorni e senza iscrizioni a classi ancora presenti.
+    -- più di 30 giorni che non hanno più iscrizioni, classi né annotazioni, così la
+    -- cancellazione non porta via a cascata righe ancora in uso. Il progetto Supabase è
+    -- dedicato alla classe, quindi tutti i suoi utenti anonimi vengono da qui.
     delete from auth.users u
     where u.is_anonymous is true and u.created_at < now() - interval '30 days'
-      and not exists (select 1 from public.members m where m.user_id = u.id);
+      and not exists (select 1 from public.members m where m.user_id = u.id)
+      and not exists (select 1 from public.classes k where k.owner = u.id)
+      and not exists (select 1 from public.annotations a where a.author = u.id);
   $$
 );
