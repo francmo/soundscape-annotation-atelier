@@ -1,11 +1,13 @@
 import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Check, Download, FilePlus2, FileText, FolderOpen, Globe, Save, Upload } from 'lucide-react'
+import { Check, Download, FilePlus2, FileText, FolderOpen, Globe, Radio, Save, Upload } from 'lucide-react'
 import { useProject } from '../hooks/useProject'
 import { exportProjectJson } from '../lib/exporters'
 import { ImportSchemaError, parseProjectJson } from '../lib/importer'
 import ProjectsList from './ProjectsList'
 import IiifExportDialog from './IiifExportDialog'
+import ClassePanel from './ClassePanel'
+import { useClasse } from '../hooks/useClasse'
 import { APP_VERSION } from '../version'
 
 export default function Header() {
@@ -17,6 +19,8 @@ export default function Header() {
   const [exportingPdf, setExportingPdf] = useState(false)
   const [showProjectsList, setShowProjectsList] = useState(false)
   const [showIiifExport, setShowIiifExport] = useState(false)
+  const [showClasse, setShowClasse] = useState(false)
+  const classe = useClasse()
   const [pendingAudio, setPendingAudio] = useState(false)
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>('idle')
 
@@ -217,6 +221,21 @@ export default function Header() {
               <Globe className="w-4 h-4" />
               <span className="hidden sm:inline">{t('header.exportIiif')}</span>
             </button>
+            {classe.available && (
+              <button
+                onClick={() => setShowClasse(true)}
+                className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-md text-sm font-medium transition-colors ${
+                  classe.status === 'active' ? 'bg-emerald-700 hover:bg-emerald-600 text-white' : 'bg-slate-800 hover:bg-slate-700'
+                }`}
+                title={t('classe.title')}
+                data-testid="classe-button"
+              >
+                <Radio className="w-4 h-4" />
+                <span className="hidden sm:inline">
+                  {classe.status === 'active' && classe.info ? classe.info.code : t('classe.button')}
+                </span>
+              </button>
+            )}
             <button
               onClick={resetProject}
               className="inline-flex items-center gap-2 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 rounded-md text-sm font-medium transition-colors"
@@ -253,6 +272,7 @@ export default function Header() {
       </div>
       <ProjectsList open={showProjectsList} onClose={() => setShowProjectsList(false)} />
       <IiifExportDialog open={showIiifExport} project={project} onClose={() => setShowIiifExport(false)} />
+      <ClassePanel open={showClasse} onClose={() => setShowClasse(false)} />
     </header>
   )
 }
