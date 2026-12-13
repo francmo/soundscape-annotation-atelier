@@ -1,0 +1,179 @@
+// Accesso a Supabase per la classe d'ascolto condivisa. supabase-js si carica con un
+// import dinamico alla prima apertura della classe, così il bundle iniziale resta com'è.
+// URL e chiave pubblicabile vengono dall'ambiente di build: sono dati pubblici del
+// progetto, e la protezione dei dati sta nelle politiche RLS del database
+// (supabase/migrations/0001_classe.sql). La chiave segreta non entra mai nel client.
+import type { RealtimeChannel, SupabaseClient } from '@supabase/supabase-js'
+import type { Annotation } from '../types/annotation'
+import { toRow, type AnnotationRow } from './classeDiff'
+
+const URL = import.meta.env.VITE_SUPABASE_URL as string | undefined
+const KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string | undefined
+
+/** Vero quando la build ha URL e chiave: senza, la classe non compare. */
+export function classeConfigured(): boolean {
+  return Boolean(URL && KEY)
+}
+
+let clientPromise: Promise<SupabaseClient> | null = null
+
+export function getClient(): Promise<SupabaseClient> {
+  if (!classeConfigured()) return Promise.reject(new Error('Supabase non configurato'))
+  if (!clientPromise) {
+    clientPromise = import('@supabase/supabase-js').then(({ createClient }) =>
+      createClient(URL as string, KEY as string, {
+        auth: { persistSession: true, autoRefreshToken: true, storageKey: 'sa-atelier-classe-auth' },
+      }),
+    )
+  }
+  return clientPromise
+}
+
+/** Sessione anonima: riusa quella salvata nel browser o ne apre una nuova. */
+export async function ensureUser(client: SupabaseClient): Promise<string> {
+  const { data } = await client.auth.getSession()
+  if (data.session?.user) return data.session.user.id
+  const { data: signed, error } = await client.auth.signInAnonymously()
+  if (error || !signed.user) throw error ?? new Error('accesso anonimo non riuscito')
+  return signed.user.id
+}
+
+export interface ClassInfo {
+  id: string
+  code: string
+  title: string
+  audioSha256: string
+  owner: string
+}
+
+export interface Member {
+  userId: string
+  nickname: string
+  joinedAt: string
+}
+
+export async function createClass(
+  client: SupabaseClient,
+  title: string,
+  audioSha256: string,
+  nickname: string,
+): Promise<{ id: string; code: string }> {
+  const { data, error } = await client.rpc('create_class', {
+    p_title: title,
+    p_audio_sha256: audioSha256,
+    p_nickname: nickname,
+  })
+  if (error) throw error
+  const r = (data as Array<{ class_id: string; code: string }>)[0]
+  return { id: r.class_id, code: r.code }
+}
+
+export async function joinClass(
+  client: SupabaseClient,
+  code: string,
+  nickname: string,
+  audioSha256: string,
+): Promise<{ id: string; title: string; audioSha256: string }> {
+  const { data, error } = await client.rpc('join_class', {
+    p_code: code,
+    p_nickname: nickname,
+    p_audio_sha256: audioSha256,
+  })
+  if (error) throw error
+  const r = (data as Array<{ class_id: string; title: string; audio_sha256: string }>)[0]
+  return { id: r.class_id, title: r.title, audioSha256: r.audio_sha256 }
+}
+
+export async function closeClass(client: SupabaseClient, classId: string): Promise<void> {
+  const { error } = await client.rpc('close_class', { p_class_id: classId })
+  if (error) throw error
+}
+
+export async function leaveClass(client: SupabaseClient, classId: string, userId: string): Promise<void> {
+  const { error } = await client.from('members').delete().eq('class_id', classId).eq('user_id', userId)
+  if (error) throw error
+}
+
+/** Stato iniziale della classe: dati, partecipanti, annotazioni vive. */
+export async function fetchClassState(
+  client: SupabaseClient,
+  classId: string,
+): Promise<{ info: ClassInfo; members: Member[]; rows: AnnotationRow[] }> {
+  const [k, m, a] = await Promise.all([
+    client.from('classes').select('id, code, title, audio_sha256, owner, closed_at').eq('id', classId).single(),
+    client.from('members').select('user_id, nickname, joined_at').eq('class_id', classId).order('joined_at'),
+    client.from('annotations').select('*').eq('class_id', classId).is('deleted_at', null),
+  ])
+  if (k.error) throw k.error
+  if (m.error) throw m.error
+  if (a.error) throw a.error
+  return {
+    info: { id: k.data.id, code: k.data.code, title: k.data.title, audioSha256: k.data.audio_sha256, owner: k.data.owner },
+    members: (m.data ?? []).map((x) => ({ userId: x.user_id, nickname: x.nickname, joinedAt: x.joined_at })),
+    rows: (a.data ?? []) as AnnotationRow[],
+  }
+}
+
+/** Invia annotazioni nuove o cambiate (upsert sull'id locale). */
+export async function pushAnnotations(client: SupabaseClient, classId: string, items: Annotation[]): Promise<void> {
+  if (items.length === 0) return
+  const rows = items.map((a) => ({ ...toRow(a, classId), updated_at: a.updatedAt, deleted_at: null }))
+  const { error } = await client.from('annotations').upsert(rows, { onConflict: 'id' })
+  if (error) throw error
+}
+
+/** Segna come cancellate le annotazioni tolte in locale (cancellazione logica). */
+export async function markDeleted(client: SupabaseClient, ids: string[]): Promise<void> {
+  if (ids.length === 0) return
+  const { error } = await client
+    .from('annotations')
+    .update({ deleted_at: new Date().toISOString() })
+    .in('id', ids)
+  if (error) throw error
+}
+
+export interface ClassHandlers {
+  onAnnotation: (row: AnnotationRow) => void
+  onMember: (m: Member, removed: boolean) => void
+  onClassClosed: () => void
+  onStatus?: (status: string) => void
+}
+
+/** Canale Realtime della classe: annotazioni, partecipanti e chiusura. Supabase
+ * applica le politiche RLS a ogni evento, quindi arriva solo ciò che l'utente può leggere. */
+export function subscribeClass(client: SupabaseClient, classId: string, h: ClassHandlers): RealtimeChannel {
+  return client
+    .channel(`classe-${classId}`)
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'annotations', filter: `class_id=eq.${classId}` },
+      (payload) => {
+        if (payload.eventType === 'DELETE') return
+        h.onAnnotation(payload.new as AnnotationRow)
+      },
+    )
+    .on(
+      'postgres_changes',
+      { event: 'INSERT', schema: 'public', table: 'members', filter: `class_id=eq.${classId}` },
+      (payload) => {
+        const r = payload.new as { user_id: string; nickname: string; joined_at: string }
+        h.onMember({ userId: r.user_id, nickname: r.nickname, joinedAt: r.joined_at }, false)
+      },
+    )
+    .on(
+      'postgres_changes',
+      { event: 'UPDATE', schema: 'public', table: 'members', filter: `class_id=eq.${classId}` },
+      (payload) => {
+        const r = payload.new as { user_id: string; nickname: string; joined_at: string }
+        h.onMember({ userId: r.user_id, nickname: r.nickname, joinedAt: r.joined_at }, false)
+      },
+    )
+    .on(
+      'postgres_changes',
+      { event: 'UPDATE', schema: 'public', table: 'classes', filter: `id=eq.${classId}` },
+      (payload) => {
+        if ((payload.new as { closed_at: string | null }).closed_at) h.onClassClosed()
+      },
+    )
+    .subscribe((status) => h.onStatus?.(status))
+}
