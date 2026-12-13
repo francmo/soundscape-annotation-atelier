@@ -29,8 +29,10 @@ export interface RemoteAnnotation {
   termId: string
   termLabel: string
   note: string
-  /** updated_at della riga, per tenere la versione più recente. */
+  /** updated_at della riga, scritto dal database, per tenere la versione più recente. */
   updatedAt: string
+  /** Segnaposto di un'annotazione rimossa, che tiene la sua versione e resta fuori dalla vista. */
+  deleted?: boolean
 }
 
 /** Stato inviato, con l'updatedAt dell'ultima versione mandata per ogni id locale. */
@@ -87,9 +89,10 @@ export function fromRow(row: AnnotationRow): RemoteAnnotation {
   }
 }
 
-/** Mappa delle annotazioni remote dopo un evento di Realtime. Le righe dell'utente stesso
- * e quelle cancellate restano fuori; una versione più vecchia di quella già in mappa si
- * scarta (succede quando un evento tenuto da parte all'ingresso precede lo stato letto). */
+/** Mappa delle annotazioni remote dopo un evento di Realtime o una lettura. Le righe
+ * dell'utente stesso restano fuori. Ogni riga vale per la sua versione (updated_at, scritto
+ * dal database a ogni insert e update, rimozioni comprese): una versione più vecchia di quella
+ * in mappa si scarta, e una rimozione diventa un segnaposto che ricorda la sua versione. */
 export function applyRemoteRow(
   current: Record<string, RemoteAnnotation>,
   row: AnnotationRow,
@@ -97,11 +100,32 @@ export function applyRemoteRow(
 ): Record<string, RemoteAnnotation> {
   if (row.author === myUserId) return current
   const presente = current[row.id]
-  if (!row.deleted_at && presente && Date.parse(presente.updatedAt) > Date.parse(row.updated_at)) return current
-  const next = { ...current }
-  if (row.deleted_at) delete next[row.id]
-  else next[row.id] = fromRow(row)
-  return next
+  if (presente && Date.parse(presente.updatedAt) > Date.parse(row.updated_at)) return current
+  return { ...current, [row.id]: row.deleted_at ? { ...fromRow(row), deleted: true } : fromRow(row) }
+}
+
+/** Stato di partenza quando si entra in una classe, dalle righe lette sul server. Una propria
+ * annotazione presente anche nel progetto locale vale già inviata nella versione locale, e
+ * parte solo alla modifica successiva; una propria annotazione assente dal progetto resta
+ * nella classe, fuori dallo stato inviato, così il rientro con un progetto diverso lascia
+ * intatte le annotazioni condivise prima. Le righe degli altri formano la mappa remota. */
+export function reconcileOnJoin(
+  local: Annotation[],
+  rows: AnnotationRow[],
+  myUserId: string,
+): { synced: SyncedState; others: Record<string, RemoteAnnotation> } {
+  const localById = new Map(local.map((a) => [a.id, a]))
+  const synced: SyncedState = {}
+  let others: Record<string, RemoteAnnotation> = {}
+  for (const r of rows) {
+    if (r.author === myUserId) {
+      const mine = localById.get(r.id)
+      if (mine && !r.deleted_at) synced[r.id] = mine.updatedAt
+    } else {
+      others = applyRemoteRow(others, r, myUserId)
+    }
+  }
+  return { synced, others }
 }
 
 // Otto colori ben distinti sul fondo scuro dell'Atelier.

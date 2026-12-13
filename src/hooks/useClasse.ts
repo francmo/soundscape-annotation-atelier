@@ -6,7 +6,17 @@ import type { RemoteAnnotation, TermCount } from '../lib/classeDiff'
 
 export type ClasseStatus = 'idle' | 'connecting' | 'active' | 'closed'
 
-export type ClasseErrorKey = 'notFound' | 'audioMismatch' | 'noAudioHash' | 'auth' | 'invalidCode' | 'invalidNickname' | 'generic'
+export type ClasseErrorKey =
+  | 'notFound'
+  | 'audioMismatch'
+  | 'noAudioHash'
+  | 'auth'
+  | 'invalidCode'
+  | 'invalidNickname'
+  | 'realtime'
+  | 'sync'
+  | 'leave'
+  | 'generic'
 
 export interface ClasseContextValue {
   /** La build ha URL e chiave di Supabase. */
@@ -23,6 +33,10 @@ export interface ClasseContextValue {
   /** Termini usati nella classe, compresi quelli propri. */
   summary: TermCount[]
   error: ClasseErrorKey | null
+  /** Durante la classe è aperto un altro progetto, e la condivisione è ferma. */
+  projectChanged: boolean
+  /** Il canale Realtime è caduto e aspetta di ricollegarsi. */
+  offline: boolean
   create: (title: string, nickname: string) => Promise<void>
   join: (code: string, nickname: string) => Promise<void>
   close: () => Promise<void>

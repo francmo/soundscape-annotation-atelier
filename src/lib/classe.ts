@@ -21,26 +21,38 @@ let clientPromise: Promise<SupabaseClient> | null = null
 export function getClient(): Promise<SupabaseClient> {
   if (!classeConfigured()) return Promise.reject(new Error('Supabase non configurato'))
   if (!clientPromise) {
-    clientPromise = import('@supabase/supabase-js').then(({ createClient }) =>
-      createClient(URL as string, KEY as string, {
-        auth: { persistSession: true, autoRefreshToken: true, storageKey: 'sa-atelier-classe-auth' },
-      }),
-    )
+    clientPromise = import('@supabase/supabase-js')
+      .then(({ createClient }) =>
+        createClient(URL as string, KEY as string, {
+          auth: { persistSession: true, autoRefreshToken: true, storageKey: 'sa-atelier-classe-auth' },
+        }),
+      )
+      .catch((err: unknown) => {
+        // Un caricamento fallito (rete assente, aggiornamento dell'app) si può ritentare.
+        clientPromise = null
+        throw err
+      })
   }
   return clientPromise
 }
 
 /** Sessione anonima, quella salvata nel browser se il server la riconosce ancora (la
- * pulizia quotidiana toglie gli utenti anonimi dopo 30 giorni), altrimenti una nuova. */
+ * pulizia quotidiana toglie gli utenti anonimi dopo 30 giorni), altrimenti una nuova. Un
+ * errore temporaneo del servizio si riporta all'interfaccia e la sessione salvata resta,
+ * così il docente conserva l'identità che amministra la classe. */
 export async function ensureUser(client: SupabaseClient): Promise<string> {
-  const { data } = await client.auth.getSession()
-  if (data.session) {
+  const { data: s, error: sessionError } = await client.auth.getSession()
+  if (sessionError) throw sessionError
+  if (s.session) {
     const { data: u, error } = await client.auth.getUser()
     if (!error && u.user) return u.user.id
-    await client.auth.signOut({ scope: 'local' })
+    const revocata = error && (error.status === 401 || error.status === 403 || /not.?found|expired|invalid/i.test(error.message))
+    if (!revocata) throw error ?? new Error('verifica della sessione non riuscita')
+    const { error: outError } = await client.auth.signOut({ scope: 'local' })
+    if (outError) throw outError
   }
   const { data: signed, error } = await client.auth.signInAnonymously()
-  if (error || !signed.user) throw error ?? new Error('accesso anonimo non riuscito')
+  if (error || !signed.user) throw error ?? new Error('anonymous sign-in failed')
   return signed.user.id
 }
 
@@ -96,12 +108,20 @@ export async function closeClass(client: SupabaseClient, classId: string): Promi
   if (error) throw error
 }
 
+/** Uscita dalla classe; vale come riuscita solo se il server ha tolto l'iscrizione. */
 export async function leaveClass(client: SupabaseClient, classId: string, userId: string): Promise<void> {
-  const { error } = await client.from('members').delete().eq('class_id', classId).eq('user_id', userId)
+  const { error, count } = await client
+    .from('members')
+    .delete({ count: 'exact' })
+    .eq('class_id', classId)
+    .eq('user_id', userId)
   if (error) throw error
+  if (count !== 1) throw new Error('membership not removed')
 }
 
-/** Stato iniziale della classe, cioè dati, partecipanti e annotazioni vive. */
+/** Stato della classe, cioè dati, partecipanti e annotazioni, comprese le rimosse, che
+ * diventano segnaposto con la loro versione. Ogni lettura arriva fino al massimo di righe
+ * dell'API (1.000 sui progetti Supabase), il limite dichiarato per una classe. */
 export async function fetchClassState(
   client: SupabaseClient,
   classId: string,
@@ -109,7 +129,7 @@ export async function fetchClassState(
   const [k, m, a] = await Promise.all([
     client.from('classes').select('id, code, title, audio_sha256, owner, closed_at').eq('id', classId).single(),
     client.from('members').select('user_id, nickname, joined_at').eq('class_id', classId).order('joined_at'),
-    client.from('annotations').select('*').eq('class_id', classId).is('deleted_at', null),
+    client.from('annotations').select('*').eq('class_id', classId),
   ])
   if (k.error) throw k.error
   if (m.error) throw m.error
@@ -136,12 +156,13 @@ export async function pushAnnotations(client: SupabaseClient, classId: string, i
   if (error) throw error
 }
 
-/** Segna come cancellate le annotazioni tolte in locale (cancellazione logica). */
+/** Segna come cancellate le annotazioni tolte in locale (cancellazione logica). La nota si
+ * svuota subito; termine e tempi restano come segnaposto per Realtime fino alla pulizia. */
 export async function markDeleted(client: SupabaseClient, classId: string, ids: string[]): Promise<void> {
   if (ids.length === 0) return
   const { error } = await client
     .from('annotations')
-    .update({ deleted_at: new Date().toISOString() })
+    .update({ deleted_at: new Date().toISOString(), note: '' })
     .eq('class_id', classId)
     .in('id', ids)
   if (error) throw error
