@@ -10,6 +10,7 @@ import LayersPanel from './components/LayersPanel'
 import NotationPanel from './components/NotationPanel'
 import RelationsPanel from './components/RelationsPanel'
 import { ProjectProvider } from './hooks/ProjectProvider'
+import { ClasseProvider } from './hooks/ClasseProvider'
 import { useProject } from './hooks/useProject'
 import { APP_VERSION } from './version'
 
@@ -89,7 +90,9 @@ function AppShell() {
 export default function App() {
   return (
     <ProjectProvider>
-      <AppShell />
+      <ClasseProvider>
+        <AppShell />
+      </ClasseProvider>
     </ProjectProvider>
   )
 }

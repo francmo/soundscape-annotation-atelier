@@ -5,6 +5,7 @@ import RegionsPlugin, { type Region } from 'wavesurfer.js/dist/plugins/regions.j
 import SpectrogramPlugin from 'wavesurfer.js/dist/plugins/spectrogram.js'
 import { Activity, Pause, Play, Square, ZoomIn, ZoomOut } from 'lucide-react'
 import { useProject } from '../hooks/useProject'
+import { useClasse } from '../hooks/useClasse'
 import { formatTime } from '../lib/format'
 import NotationOverlay from './NotationOverlay'
 import RelationOverlay from './RelationOverlay'
@@ -18,6 +19,11 @@ export default function AudioWorkbench() {
   const wsRef = useRef<WaveSurfer | null>(null)
   const regionsRef = useRef<RegionsPlugin | null>(null)
   const selectionRegionRef = useRef<Region | null>(null)
+  // Vero mentre l'effetto di sincronizzazione aggiunge regioni dal codice: addRegion emette
+  // 'region-created' in modo sincrono, prima che la regione riceva il suo data, e il gestore
+  // della selezione la scambierebbe per un trascinamento dell'utente.
+  const programmaticRef = useRef(false)
+  const { remote, colorOf, nicknameOf } = useClasse()
   const [isPlaying, setIsPlaying] = useState(false)
   const [currentTime, setCurrentTime] = useState(0)
   const [zoomLevel, setZoomLevel] = useState(50)
@@ -64,6 +70,7 @@ export default function AudioWorkbench() {
     })
 
     regions.on('region-created', (region) => {
+      if (programmaticRef.current) return
       // Una nuova regione senza data esplicito è una "selection" creata via drag.
       const data = (region as Region & { data?: { kind?: string } }).data
       if (data?.kind === 'annotation') return
@@ -117,6 +124,15 @@ export default function AudioWorkbench() {
     if (!regions || !ws || !project) return
 
     const apply = () => {
+      programmaticRef.current = true
+      try {
+        draw()
+      } finally {
+        programmaticRef.current = false
+      }
+    }
+
+    const draw = () => {
       regions
         .getRegions()
         .filter((r) => {
@@ -155,6 +171,22 @@ export default function AudioWorkbench() {
           structureId: sect.id,
         }
       })
+
+      // Annotazioni degli altri partecipanti della classe, in sola lettura.
+      remote.forEach((ann) => {
+        const r = regions.addRegion({
+          start: ann.startSec,
+          end: ann.endSec,
+          color: `${colorOf(ann.author)}2e`,
+          drag: false,
+          resize: false,
+          content: `${nicknameOf(ann.author)}: ${ann.termLabel}`,
+        })
+        ;(r as Region & { data?: { kind?: string; remoteId?: string } }).data = {
+          kind: 'remote',
+          remoteId: ann.id,
+        }
+      })
     }
 
     if (ws.getDuration() > 0) {
@@ -162,7 +194,7 @@ export default function AudioWorkbench() {
     } else {
       ws.once('ready', apply)
     }
-  }, [project, project?.annotations, project?.structure])
+  }, [project, project?.annotations, project?.structure, remote, colorOf, nicknameOf])
 
   // Rimuove la regione di selezione quando lo stato selection è azzerato.
   useEffect(() => {
