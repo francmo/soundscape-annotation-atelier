@@ -140,7 +140,9 @@ export interface ClassHandlers {
 }
 
 /** Canale Realtime della classe, con annotazioni, partecipanti e chiusura. Supabase
- * applica le politiche RLS a ogni evento, quindi arriva solo ciò che l'utente può leggere. */
+ * controlla ogni INSERT e UPDATE con le politiche RLS di chi ascolta. Gli eventi DELETE si
+ * lasciano cadere, perché le cancellazioni viaggiano come UPDATE di deleted_at e la chiusura
+ * come UPDATE di closed_at. */
 export function subscribeClass(client: SupabaseClient, classId: string, h: ClassHandlers): RealtimeChannel {
   return client
     .channel(`classe-${classId}`)
