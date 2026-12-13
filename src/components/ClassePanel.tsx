@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import { Radio, X } from 'lucide-react'
 import { useProject } from '../hooks/useProject'
@@ -14,7 +15,9 @@ interface Props {
  * soprannomi e annotazioni; l'audio resta sul dispositivo. */
 export default function ClassePanel({ open, onClose }: Props) {
   if (!open) return null
-  return <ClasseDialog onClose={onClose} />
+  // La finestra va nel body con un portale. L'intestazione dell'app ha backdrop-blur, che fa
+  // da riferimento agli elementi fixed e la terrebbe nella sua fascia, spostata verso l'alto.
+  return createPortal(<ClasseDialog onClose={onClose} />, document.body)
 }
 
 function ClasseDialog({ onClose }: { onClose: () => void }) {
