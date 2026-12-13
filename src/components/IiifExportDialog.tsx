@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import { X } from 'lucide-react'
 import type { AnnotationProject } from '../types/annotation'
@@ -15,7 +16,9 @@ interface Props {
  * dal progetto corrente negli inizializzatori di stato, senza effetti. */
 export default function IiifExportDialog({ open, project, onClose }: Props) {
   if (!open || !project) return null
-  return <IiifExportForm key={project.id} project={project} onClose={onClose} />
+  // La finestra va nel body con un portale. L'intestazione dell'app ha backdrop-blur, che fa
+  // da riferimento agli elementi fixed e la terrebbe nella sua fascia.
+  return createPortal(<IiifExportForm key={project.id} project={project} onClose={onClose} />, document.body)
 }
 
 function IiifExportForm({ project, onClose }: { project: AnnotationProject; onClose: () => void }) {
@@ -57,7 +60,7 @@ function IiifExportForm({ project, onClose }: { project: AnnotationProject; onCl
       onClick={onClose}
     >
       <div
-        className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-xl shadow-2xl"
+        className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-xl shadow-2xl max-h-[90vh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
         <header className="flex items-center justify-between px-5 py-4 border-b border-slate-800">
