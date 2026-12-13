@@ -191,12 +191,13 @@ Il JSON esportato segue lo schema definito in `src/types/annotation.ts`. I blocc
 - ✅ v2.0: Aural Sonology, strati sincronici, notazione spettromorfologica con segni originali, relazioni form-building, drag con pointer events (iOS).
 - ✅ v2.1: export IIIF Presentation API 3.0, vocabolario SKOS pubblicato, demo validata.
 - ✅ v2.1.1: review dell'export IIIF (frammenti dentro il canvas, URI dei segni di notazione risolvibili, orfani senza URI, metadata bilingui), schema `notation` nel vocabolario, lint a zero errori.
+- ✅ v2.1.2: finestre «Apri progetto» ed «Esporta IIIF» centrate sullo schermo, con lo sfondo oscurato per intero.
 
 ## Come citare
 
 Se usi l'Atelier in un lavoro di ricerca o didattico, cita il software (il repository include un file `CITATION.cff`, GitHub lo mostra con "Cite this repository"):
 
-> Mariano, F. (2026). *Soundscape Annotation Atelier* (versione 2.1.1) [software]. https://atelier.francescomariano.art/
+> Mariano, F. (2026). *Soundscape Annotation Atelier* (versione 2.1.2) [software]. https://atelier.francescomariano.art/
 
 e il working paper di cui la PWA è companion:
 
