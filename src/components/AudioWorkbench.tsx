@@ -23,6 +23,11 @@ export default function AudioWorkbench() {
   // 'region-created' in modo sincrono, prima che la regione riceva il suo data, e il gestore
   // della selezione la scambierebbe per un trascinamento dell'utente.
   const programmaticRef = useRef(false)
+  // Vero mentre l'utente trascina o ridimensiona una regione. Un ridisegno chiesto in quel
+  // momento (per esempio da una modifica remota) aspetta la fine del gesto, così la regione
+  // in mano all'utente resta al suo posto.
+  const interactingRef = useRef(false)
+  const deferredDrawRef = useRef<(() => void) | null>(null)
   const { remote, colorOf, nicknameOf } = useClasse()
   const [isPlaying, setIsPlaying] = useState(false)
   const [currentTime, setCurrentTime] = useState(0)
@@ -82,7 +87,15 @@ export default function AudioWorkbench() {
       setSelection({ startSec: region.start, endSec: region.end })
     })
 
+    regions.on('region-update', () => {
+      interactingRef.current = true
+    })
+
     regions.on('region-updated', (region) => {
+      interactingRef.current = false
+      const differito = deferredDrawRef.current
+      deferredDrawRef.current = null
+      if (differito) window.setTimeout(differito, 0)
       const data = (region as Region & { data?: { kind?: string; annotationId?: string; structureId?: string } }).data
       if (data?.kind === 'selection') {
         setSelection({ startSec: region.start, endSec: region.end })
@@ -182,6 +195,8 @@ export default function AudioWorkbench() {
           resize: false,
           content: `${nicknameOf(ann.author)}: ${ann.termLabel}`,
         })
+        // La nota dell'autore, condivisa con la classe, compare al passaggio del puntatore.
+        if (ann.note) r.element?.setAttribute('title', ann.note)
         ;(r as Region & { data?: { kind?: string; remoteId?: string } }).data = {
           kind: 'remote',
           remoteId: ann.id,
@@ -190,10 +205,13 @@ export default function AudioWorkbench() {
     }
 
     if (ws.getDuration() > 0) {
-      apply()
-    } else {
-      ws.once('ready', apply)
+      if (interactingRef.current) deferredDrawRef.current = apply
+      else apply()
+      return
     }
+    // Prima di ready il disegno aspetta l'audio; la funzione restituita da once toglie
+    // l'attesa se l'effetto riparte prima, così le attese restano una per volta.
+    return ws.once('ready', apply)
   }, [project, project?.annotations, project?.structure, remote, colorOf, nicknameOf])
 
   // Rimuove la regione di selezione quando lo stato selection è azzerato.
