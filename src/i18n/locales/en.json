@@ -227,6 +227,7 @@
     "privacy": "The recording stays on your device. Supabase stores the class title and code (the suggested title comes from the project or the file name and can be changed), the file fingerprint, anonymous user IDs, nicknames, annotations with their notes, and timestamps. Closing the class deletes the shared annotations at once and the rest at the daily clean-up after a day; a class left open is deleted after 30 days. An anonymous user ID is deleted at the daily clean-up once it is older than 30 days and has no class or annotation left. The browser keeps the anonymous session until you clear the site data and, for each class, the versions of the annotations you sent, removed when the class closes or after 31 days.",
     "shareExisting_one": "Joining also shares the annotation already in this project, with its note.",
     "shareExisting_other": "Joining also shares the {{count}} annotations already in this project, notes included.",
+    "audioPaused": "Sharing resumes when you load the class audio file.",
     "projectChanged": "You opened another project, so sharing is paused. Go back to the class project to resume, or leave the class.",
     "offline": "The live connection dropped. The Atelier reconnects on its own and then reloads the class.",
     "inClass": "Class in progress",

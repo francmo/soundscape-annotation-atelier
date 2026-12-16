@@ -22,11 +22,13 @@ import {
   markDeleted,
   pushAnnotations,
   subscribeClass,
+  type ClassHandlers,
   type ClassInfo,
   type Member,
 } from '../lib/classe'
 import {
   applyPlan,
+  applicaRegistro,
   applyRemoteRow,
   colorForMember,
   condivisibili,
@@ -34,6 +36,7 @@ import {
   registraInvii,
   registraRimozioni,
   registroVuoto,
+  segnaRimozioniLocali,
   normalizeCode,
   normalizeNickname,
   planSync,
@@ -81,42 +84,58 @@ function erroreDefinitivo(err: unknown): ClasseErrorKey | null {
   return null
 }
 
-/** Registro di questo dispositivo per classe e utente (vedi RegistroInviati), nel localStorage.
- * Un archivio che non risponde vale registro vuoto e il rientro decide col contenuto. */
+/** Registro di questo dispositivo per classe, utente e progetto (vedi RegistroInviati), nel
+ * localStorage. Un archivio che non risponde vale registro vuoto e il rientro decide col contenuto. */
 const PREFISSO_REGISTRO = 'sa-atelier-classe-inviati:'
-const chiaveRegistro = (classId: string, userId: string) => `${PREFISSO_REGISTRO}${classId}:${userId}`
-function caricaRegistro(classId: string, userId: string): RegistroInviati {
+const chiaveRegistro = (classId: string, userId: string, progetto: string | null) =>
+  `${PREFISSO_REGISTRO}${classId}:${userId}:${progetto ?? ''}`
+function caricaRegistro(classId: string, userId: string, progetto: string | null): RegistroInviati {
   try {
-    return leggiRegistro(JSON.parse(localStorage.getItem(chiaveRegistro(classId, userId)) ?? 'null'))
+    const r = leggiRegistro(JSON.parse(localStorage.getItem(chiaveRegistro(classId, userId, progetto)) ?? 'null'))
+    return r.progetto === progetto ? r : registroVuoto(progetto)
   } catch {
-    return registroVuoto()
+    return registroVuoto(progetto)
   }
 }
 function scriviRegistro(classId: string, userId: string, r: RegistroInviati) {
   try {
-    localStorage.setItem(chiaveRegistro(classId, userId), JSON.stringify(r))
+    localStorage.setItem(chiaveRegistro(classId, userId, r.progetto), JSON.stringify(r))
   } catch {
     // archivio pieno o negato, il rientro deciderà col contenuto
   }
 }
+/** Toglie i registri di una classe per l'utente, di tutti i progetti. */
 function dimenticaRegistro(classId: string, userId: string) {
   try {
-    localStorage.removeItem(chiaveRegistro(classId, userId))
+    const prefisso = `${PREFISSO_REGISTRO}${classId}:${userId}:`
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const k = localStorage.key(i)
+      if (k && k.startsWith(prefisso)) localStorage.removeItem(k)
+    }
   } catch {
     // archivio negato
   }
 }
-/** Registri fermi da più di 31 giorni, quando la pulizia del server ha già tolto la classe. */
+/** Registri fermi da più di 31 giorni, quando la pulizia del server ha già tolto la classe. Una
+ * voce illeggibile si toglie e le altre si controllano comunque. */
 function pulisciRegistri(adesso: number) {
+  let chiavi: string[]
   try {
-    for (let i = localStorage.length - 1; i >= 0; i--) {
-      const k = localStorage.key(i)
-      if (!k || !k.startsWith(PREFISSO_REGISTRO)) continue
+    chiavi = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i) ?? '').filter((k) => k.startsWith(PREFISSO_REGISTRO))
+  } catch {
+    return
+  }
+  for (const k of chiavi) {
+    try {
       const r = leggiRegistro(JSON.parse(localStorage.getItem(k) ?? 'null'))
       if (adesso - Date.parse(r.salvatoIl) > 31 * 86_400_000) localStorage.removeItem(k)
+    } catch {
+      try {
+        localStorage.removeItem(k)
+      } catch {
+        // archivio negato
+      }
     }
-  } catch {
-    // archivio negato o voce illeggibile, resta com'è
   }
 }
 
@@ -152,6 +171,8 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
   const [classProjectId, setClassProjectId] = useState<string | null>(null)
   /** Il canale Realtime è caduto dopo l'ingresso e aspetta di ricollegarsi. */
   const [offline, setOffline] = useState(false)
+  /** Motivo di una chiusura per errore definitivo, che resta finché non si torna allo stato iniziale. */
+  const [terminale, setTerminale] = useState<ClasseErrorKey | null>(null)
   /** Partecipanti visti in questa sessione di classe, compresi quelli usciti, così colori e
    * soprannomi delle loro annotazioni restano quelli di prima. */
   const [visti, setVisti] = useState<Record<string, Member>>({})
@@ -178,6 +199,7 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
   /** Progetto aperto adesso e audio caricato, letti da create e join dopo ogni attesa. */
   const progettoApertoRef = useRef<string | null>(null)
   const audioProntoRef = useRef(false)
+  const audioShaRef = useRef<string | null>(null)
   /** Timer del breve ritardo che raggruppa gli invii. */
   const invioTimerRef = useRef<number | null>(null)
   /** Rimozione del canale precedente, che un nuovo ingresso aspetta prima di riaprire lo stesso argomento. */
@@ -208,8 +230,9 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
     shareableRef.current = shareable
     progettoApertoRef.current = projectId
     audioProntoRef.current = Boolean(audioUrl)
+    audioShaRef.current = audioSha
     if (classProjectId === null || projectId === classProjectId) annotationsRef.current = project?.annotations ?? []
-  }, [shareable, project?.annotations, projectId, classProjectId, audioUrl])
+  }, [shareable, project?.annotations, projectId, classProjectId, audioUrl, audioSha])
 
   const cancellaRitentativo = useCallback(() => {
     if (retryTimerRef.current !== null) window.clearTimeout(retryTimerRef.current)
@@ -261,6 +284,7 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
       setRemoteMap({})
       setOffline(false)
       setError(null)
+      setTerminale(null)
       setStatus(next)
       if (next === 'idle') {
         setInfo(null)
@@ -271,6 +295,16 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
       }
     },
     [stopChannel, cancellaRitentativo, fermaRiallineamento],
+  )
+
+  /** Stato terminale col suo motivo, visibile anche dopo la chiusura della finestra. */
+  const chiudiConMotivo = useCallback(
+    (motivo: ClasseErrorKey) => {
+      reset('closed')
+      setTerminale(motivo)
+      setError(motivo)
+    },
+    [reset],
   )
 
   const runSyncRef = useRef<() => Promise<void>>(async () => {})
@@ -320,7 +354,7 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
           scriviRegistro(classe.id, userId, registroRef.current)
         }
         // Dopo l'attesa la condivisione può essersi fermata (altro progetto, audio da caricare), e
-        // il progetto può essere cambiato: si cancellano solo gli id ancora assenti adesso.
+        // il progetto può essere cambiato, quindi si cancellano solo gli id ancora assenti adesso.
         if (!shareableRef.current) break
         const presentiOra = new Set(condivisibili(annotationsRef.current).map((a) => a.id))
         const deletes = plan.deletes.filter((id) => !presentiOra.has(id))
@@ -345,8 +379,7 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
       if (definitivo) {
         // Stato terminale, con canale e attività fermi e le regioni degli altri tolte dalla vista;
         // «Nuova classe» riporta allo stato iniziale anche con l'iscrizione già tolta.
-        reset('closed')
-        setError(definitivo)
+        chiudiConMotivo(definitivo)
         return
       }
       setError('sync')
@@ -354,11 +387,32 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
     } finally {
       if (syncingRef.current === gen) syncingRef.current = 0
     }
-  }, [info, me, reset, cancellaRitentativo, pianificaRitentativo])
+  }, [info, me, chiudiConMotivo, cancellaRitentativo, pianificaRitentativo])
 
   useEffect(() => {
     runSyncRef.current = runSync
   }, [runSync])
+
+  // Le annotazioni già condivise e sparite dal progetto si scrivono subito nel registro, prima
+  // dell'invio, così una ricarica prima della conferma non perde la cancellazione.
+  useEffect(() => {
+    if (!shareable || !info || !me) return
+    const presenti = new Set(condivisibili(project?.annotations ?? []).map((a) => a.id))
+    const assenti = Object.keys(syncedRef.current).filter((id) => !presenti.has(id))
+    const prima = registroRef.current
+    registroRef.current = segnaRimozioniLocali(prima, assenti, new Date().toISOString())
+    if (registroRef.current !== prima) scriviRegistro(info.id, me.userId, registroRef.current)
+  }, [shareable, project?.annotations, info, me])
+
+  // Alla ripresa della condivisione (ritorno al progetto, audio ricaricato dopo un'importazione)
+  // valgono le regole del registro, così una copia più vecchia resta ferma.
+  const eraCondivisibileRef = useRef(false)
+  useEffect(() => {
+    if (shareable && !eraCondivisibileRef.current) {
+      syncedRef.current = applicaRegistro(annotationsRef.current, syncedRef.current, registroRef.current)
+    }
+    eraCondivisibileRef.current = shareable
+  }, [shareable])
 
   // Invio delle annotazioni proprie, con un breve ritardo per raggruppare i trascinamenti.
   useEffect(() => {
@@ -424,8 +478,7 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
           console.error('[classe] resync failed', err)
           const definitivo = erroreDefinitivo(err)
           if (definitivo) {
-            reset('closed')
-            setError(definitivo)
+            chiudiConMotivo(definitivo)
             return
           }
         }
@@ -435,11 +488,20 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
         attesa = Math.min(RIPROVA_RIALLINEA_MAX_MS, attesa * 2)
       }
     },
-    [reset, ricordaMembri],
+    [reset, chiudiConMotivo, ricordaMembri],
   )
 
+  /** Avvio della sessione di classe. Restituisce vero quando la classe è attiva, falso quando
+   * la sessione è stata superata (reset, smontaggio) o la classe risulta chiusa. */
   const start = useCallback(
-    async (client: SupabaseClient, classId: string, userId: string, nickname: string, projectId: string | null) => {
+    async (
+      client: SupabaseClient,
+      classId: string,
+      userId: string,
+      nickname: string,
+      projectId: string | null,
+      audioShaIngresso: string,
+    ): Promise<boolean> => {
       // Prima il canale, poi la lettura dello stato. Gli eventi che arrivano nel frattempo si
       // tengono da parte e si applicano sopra lo stato letto, con le versioni a decidere.
       genRef.current += 1
@@ -450,22 +512,25 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
       // Un rientro nella stessa classe aspetta la chiusura del canale precedente, che con lo
       // stesso argomento realtime-js restituirebbe ancora aperto.
       await rimozioneRef.current
-      if (genRef.current !== gen) return
+      if (genRef.current !== gen) return false
       const argomento = `realtime:classe-${classId}`
       for (const vecchio of client.getChannels().filter((c) => c.topic === argomento)) await client.removeChannel(vecchio)
-      if (genRef.current !== gen) return
+      if (genRef.current !== gen) return false
       if (client.getChannels().some((c) => c.topic === argomento)) throw new Error('realtime channel still open')
       let pronto = false
+      let proprietario = false
       let chiusaDurantePartenza = false
       // Conferma ricevuta, e caduta o nuova conferma durante la prima lettura dello stato.
       let confermatoUnaVolta = false
       let cadutoInAvvio = false
+      let attesaRiapertura = RIPROVA_RIALLINEA_MS
       const annotazioniInAttesa: AnnotationRow[] = []
       const membriInAttesa: EventoMembro[] = []
-      // Il progetto aperto deve restare quello con cui si entra, perché lettura e riconciliazione
-      // lavorano sulle sue annotazioni.
+      // Progetto e audio devono restare quelli con cui si entra, perché lettura e
+      // riconciliazione lavorano sulle sue annotazioni.
       const controllaProgetto = () => {
-        if (progettoApertoRef.current !== projectId || !audioProntoRef.current) throw new Error('project changed during join')
+        if (progettoApertoRef.current !== projectId || !audioProntoRef.current || audioShaRef.current !== audioShaIngresso)
+          throw new Error('project changed during join')
       }
       let segnaIscritto: () => void = () => {}
       const iscritto = new Promise<boolean>((resolve) => {
@@ -475,7 +540,7 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
           resolve(true)
         }
       })
-      channelRef.current = subscribeClass(client, classId, {
+      const gestori: ClassHandlers = {
         onAnnotation: (row) => {
           if (genRef.current !== gen) return
           if (!pronto) {
@@ -489,6 +554,12 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
           if (genRef.current !== gen) return
           if (!pronto) {
             membriInAttesa.push({ m, removed })
+            return
+          }
+          // L'uscita della propria identità, per esempio da un'altra scheda, chiude la sessione;
+          // il proprietario della classe conserva l'accesso.
+          if (removed && m.userId === userId && !proprietario) {
+            chiudiConMotivo('accessLost')
             return
           }
           codaRiallineaRef.current?.membri.push({ m, removed })
@@ -508,21 +579,34 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
           if (genRef.current !== gen) return
           if (s === 'SUBSCRIBED') {
             canaleSuRef.current = true
+            attesaRiapertura = RIPROVA_RIALLINEA_MS
             if (pronto) void riallinea(client, classId, userId, gen)
             else if (confermatoUnaVolta) cadutoInAvvio = true
             else {
               confermatoUnaVolta = true
               segnaIscritto()
             }
-          } else if (s === 'CHANNEL_ERROR' || s === 'TIMED_OUT' || s === 'CLOSED') {
-            canaleSuRef.current = false
-            if (pronto) setOffline(true)
-            else if (confermatoUnaVolta) cadutoInAvvio = true
+            return
+          }
+          if (s !== 'CHANNEL_ERROR' && s !== 'TIMED_OUT' && s !== 'CLOSED') return
+          canaleSuRef.current = false
+          if (pronto) setOffline(true)
+          else if (confermatoUnaVolta) cadutoInAvvio = true
+          // Un canale chiuso esce dall'elenco del client e non si riapre da solo, quindi se ne
+          // apre uno nuovo con attesa crescente; la sua conferma avvia il riallineamento.
+          if (s === 'CLOSED' && confermatoUnaVolta) {
+            const attesa = attesaRiapertura
+            attesaRiapertura = Math.min(RIPROVA_RIALLINEA_MAX_MS, attesa * 2)
+            window.setTimeout(() => {
+              if (genRef.current !== gen) return
+              channelRef.current = subscribeClass(client, classId, gestori)
+            }, attesa)
           }
         },
-      })
+      }
+      channelRef.current = subscribeClass(client, classId, gestori)
       const confermato = await iscritto
-      if (genRef.current !== gen) return
+      if (genRef.current !== gen) return false
       if (!confermato) {
         stopChannel()
         throw new Error('realtime channel not subscribed')
@@ -532,23 +616,26 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
       const lettura = new AbortController()
       ingressoAbortRef.current = lettura
       const state = await fetchClassState(client, classId, lettura.signal)
-      if (genRef.current !== gen) return
+      if (genRef.current !== gen) return false
       controllaProgetto()
       if (state.info.closedAt || chiusaDurantePartenza) {
         dimenticaRegistro(classId, userId)
         reset('closed')
-        return
+        return false
       }
-      pulisciRegistri(Date.now())
-      const registro = caricaRegistro(classId, userId)
+      proprietario = state.info.owner === userId
+      // Il registro è quello del progetto con cui si entra; un altro progetto ha il suo.
+      const registro = caricaRegistro(classId, userId, projectId)
       const { synced, others } = reconcileOnJoin(annotationsRef.current, state.rows, userId, registro, projectId)
-      // Con un altro progetto il registro riparte, così le righe del progetto precedente restano
-      // nella classe senza diventare cancellazioni.
-      registroRef.current = registro.progetto === projectId ? registro : registroVuoto(projectId)
+      registroRef.current = registro
       let altri = others
       for (const r of annotazioniInAttesa) altri = applyRemoteRow(altri, r, userId)
       let roster = state.members
       for (const { m, removed } of membriInAttesa) roster = removed ? senzaMembro(roster, m.userId) : conMembro(roster, m)
+      if (!proprietario && !roster.some((m) => m.userId === userId)) {
+        chiudiConMotivo('accessLost')
+        return false
+      }
       pronto = true
       syncedRef.current = synced
       setInfo(state.info)
@@ -559,7 +646,7 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
       setMe({ userId, nickname })
       // Il ruolo viene dalla proprietà della classe, così il docente che rientra col codice
       // ritrova il pulsante di chiusura.
-      setRole(state.info.owner === userId ? 'teacher' : 'student')
+      setRole(proprietario ? 'teacher' : 'student')
       setClassProjectId(projectId)
       // Con una caduta durante la prima lettura l'avviso resta acceso finché un riallineamento riesce.
       setOffline(!canaleSuRef.current || cadutoInAvvio)
@@ -567,8 +654,9 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
       // Un canale caduto durante la prima lettura può aver perso eventi. Se è di nuovo su si
       // rilegge subito, altrimenti rilegge la prossima conferma.
       if (cadutoInAvvio && canaleSuRef.current) void riallinea(client, classId, userId, gen)
+      return true
     },
-    [reset, riallinea, stopChannel, ricordaMembri, fermaRiallineamento],
+    [reset, chiudiConMotivo, riallinea, stopChannel, ricordaMembri, fermaRiallineamento],
   )
 
   const create = useCallback(
@@ -589,7 +677,10 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
         const { id } = await createClass(client, title.trim().slice(0, 120) || 'Classe', audioSha, nick)
         creata = { client, id }
         if (!montatoRef.current) throw new Error('provider unmounted')
-        await start(client, id, userId, nick, projectId)
+        // La classe appena creata, se la sessione non si attiva, resta senza docente e col codice
+        // mai mostrato, quindi si chiude.
+        const attivata = await start(client, id, userId, nick, projectId, audioSha)
+        if (!attivata) void closeClass(client, id).catch((e: unknown) => console.error('[classe] close after failed start', e))
       } catch (err) {
         if (!montatoRef.current) {
           if (creata) void closeClass(creata.client, creata.id).catch(() => undefined)
@@ -623,7 +714,7 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
         if (!montatoRef.current) return
         const { id } = await joinClass(client, c, nick, audioSha)
         if (!montatoRef.current) return
-        await start(client, id, userId, nick, projectId)
+        await start(client, id, userId, nick, projectId, audioSha)
       } catch (err) {
         if (!montatoRef.current) return
         console.error('[classe] join failed', err)
@@ -644,7 +735,14 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
       // Una chiusura già vista come evento ha già fatto avanzare la sessione.
       if (genRef.current === gen) reset('closed')
     } catch (err) {
+      if (genRef.current !== gen || !montatoRef.current) return
       console.error('[classe] close failed', err)
+      // Classe già chiusa o tolta, per esempio dopo una risposta persa alla prima richiesta.
+      if (codiceDi(err) === 'P0002') {
+        if (me) dimenticaRegistro(info.id, me.userId)
+        reset('closed')
+        return
+      }
       setError(errorKeyOf(err))
     }
   }, [info, me, reset])
@@ -657,6 +755,7 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
         await leaveClass(client, info.id, me.userId)
         if (genRef.current !== gen) return
       } catch (err) {
+        if (genRef.current !== gen || !montatoRef.current) return
         // L'iscrizione può essere ancora valida sul server, quindi la classe resta aperta qui e
         // l'uscita si può ritentare.
         console.error('[classe] leave failed', err)
@@ -671,6 +770,7 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
   // primo controllo invece di programmare altri tentativi.
   useEffect(() => {
     montatoRef.current = true
+    pulisciRegistri(Date.now())
     return () => {
       montatoRef.current = false
       genRef.current += 1
@@ -716,6 +816,9 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
     summary,
     error,
     projectChanged,
+    // La condivisione è ferma per l'audio mancante o diverso, con lo stesso progetto aperto.
+    sharePaused: status === 'active' && !projectChanged && !shareable,
+    terminale,
     offline,
     create,
     join,

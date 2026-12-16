@@ -141,6 +141,11 @@ function ClasseDialog({ onClose }: { onClose: () => void }) {
 
           {classe.status === 'active' && classe.info && (
             <>
+              {classe.sharePaused && (
+                <p role="status" className="text-sm text-amber-300 bg-amber-950/40 border border-amber-800 rounded-md px-3 py-2">
+                  {t('classe.audioPaused')}
+                </p>
+              )}
               {classe.projectChanged && (
                 <p role="status" className="text-sm text-amber-300 bg-amber-950/40 border border-amber-800 rounded-md px-3 py-2">
                   {t('classe.projectChanged')}
@@ -221,7 +226,12 @@ function ClasseDialog({ onClose }: { onClose: () => void }) {
             </>
           )}
 
-          {classe.status === 'closed' && classe.error !== 'accessLost' && <p className="text-sm text-slate-300">{t('classe.closed')}</p>}
+          {classe.status === 'closed' &&
+            (classe.terminale === 'accessLost' ? (
+              !classe.error && <p className="text-sm text-amber-300">{t('classe.errors.accessLost')}</p>
+            ) : (
+              <p className="text-sm text-slate-300">{t('classe.closed')}</p>
+            ))}
         </div>
 
         <footer className="flex items-center justify-end gap-2 px-5 py-4 border-t border-slate-800">
