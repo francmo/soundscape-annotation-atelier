@@ -175,8 +175,9 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
   const retryDelayRef = useRef(RIPROVA_INVIO_MS)
   const annotationsRef = useRef(project?.annotations ?? [])
   const shareableRef = useRef(false)
-  /** Progetto aperto adesso, letto da create e join dopo ogni attesa. */
+  /** Progetto aperto adesso e audio caricato, letti da create e join dopo ogni attesa. */
   const progettoApertoRef = useRef<string | null>(null)
+  const audioProntoRef = useRef(false)
   /** Timer del breve ritardo che raggruppa gli invii. */
   const invioTimerRef = useRef<number | null>(null)
   /** Rimozione del canale precedente, che un nuovo ingresso aspetta prima di riaprire lo stesso argomento. */
@@ -206,8 +207,9 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     shareableRef.current = shareable
     progettoApertoRef.current = projectId
+    audioProntoRef.current = Boolean(audioUrl)
     if (classProjectId === null || projectId === classProjectId) annotationsRef.current = project?.annotations ?? []
-  }, [shareable, project?.annotations, projectId, classProjectId])
+  }, [shareable, project?.annotations, projectId, classProjectId, audioUrl])
 
   const cancellaRitentativo = useCallback(() => {
     if (retryTimerRef.current !== null) window.clearTimeout(retryTimerRef.current)
@@ -317,13 +319,16 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
           registroRef.current = registraInvii(registroRef.current, plan.upserts, new Date().toISOString())
           scriviRegistro(classe.id, userId, registroRef.current)
         }
-        // Dopo l'attesa la condivisione può essersi fermata (altro progetto, audio da caricare).
+        // Dopo l'attesa la condivisione può essersi fermata (altro progetto, audio da caricare), e
+        // il progetto può essere cambiato: si cancellano solo gli id ancora assenti adesso.
         if (!shareableRef.current) break
-        if (plan.deletes.length) {
-          await markDeleted(client, classe.id, userId, plan.deletes)
+        const presentiOra = new Set(condivisibili(annotationsRef.current).map((a) => a.id))
+        const deletes = plan.deletes.filter((id) => !presentiOra.has(id))
+        if (deletes.length) {
+          await markDeleted(client, classe.id, userId, deletes)
           if (genRef.current !== gen) return
-          syncedRef.current = applyPlan(syncedRef.current, { upserts: [], deletes: plan.deletes })
-          registroRef.current = registraRimozioni(registroRef.current, plan.deletes, new Date().toISOString())
+          syncedRef.current = applyPlan(syncedRef.current, { upserts: [], deletes })
+          registroRef.current = registraRimozioni(registroRef.current, deletes, new Date().toISOString())
           scriviRegistro(classe.id, userId, registroRef.current)
         }
       } while (pendingRef.current === gen)
@@ -460,7 +465,7 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
       // Il progetto aperto deve restare quello con cui si entra, perché lettura e riconciliazione
       // lavorano sulle sue annotazioni.
       const controllaProgetto = () => {
-        if (progettoApertoRef.current !== projectId) throw new Error('project changed during join')
+        if (progettoApertoRef.current !== projectId || !audioProntoRef.current) throw new Error('project changed during join')
       }
       let segnaIscritto: () => void = () => {}
       const iscritto = new Promise<boolean>((resolve) => {
@@ -571,7 +576,8 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
       setError(null)
       const nick = normalizeNickname(nickname)
       if (!nick) return setError('invalidNickname')
-      if (!audioSha) return setError('noAudioHash')
+      // Serve l'audio caricato, con l'impronta calcolata sul file e non solo dichiarata da un progetto importato.
+      if (!audioSha || !audioUrl) return setError('noAudioHash')
       setStatus('connecting')
       let creata: { client: SupabaseClient; id: string } | null = null
       try {
@@ -596,7 +602,7 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
         if (creata) void closeClass(creata.client, creata.id).catch((e: unknown) => console.error('[classe] close after failed start', e))
       }
     },
-    [audioSha, projectId, reset, start],
+    [audioSha, audioUrl, projectId, reset, start],
   )
 
   const join = useCallback(
@@ -606,7 +612,8 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
       if (!c) return setError('invalidCode')
       const nick = normalizeNickname(nickname)
       if (!nick) return setError('invalidNickname')
-      if (!audioSha) return setError('noAudioHash')
+      // Serve l'audio caricato, con l'impronta calcolata sul file e non solo dichiarata da un progetto importato.
+      if (!audioSha || !audioUrl) return setError('noAudioHash')
       setStatus('connecting')
       try {
         const client = await getClient()
@@ -624,7 +631,7 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
         setError(errorKeyOf(err))
       }
     },
-    [audioSha, projectId, reset, start],
+    [audioSha, audioUrl, projectId, reset, start],
   )
 
   const close = useCallback(async () => {
