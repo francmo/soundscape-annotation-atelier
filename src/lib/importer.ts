@@ -30,7 +30,7 @@ export function parseProjectJson(text: string): AnnotationProject {
   if (typeof version !== 'string' || !/^1\./.test(version)) {
     throw new ImportSchemaError('schemaVersion non supportata (attesa 1.x)', String(version))
   }
-  if (!('audio' in payload) || !('annotations' in payload)) {
+  if (!isRecord((payload as { audio?: unknown }).audio) || !('annotations' in payload)) {
     throw new ImportSchemaError('missing required fields', JSON.stringify(Object.keys(payload)))
   }
 
@@ -53,5 +53,5 @@ export function parseProjectJson(text: string): AnnotationProject {
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object'
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
 }

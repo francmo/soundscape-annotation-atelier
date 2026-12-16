@@ -227,11 +227,13 @@ export async function markDeleted(
     .select('id')
   if (error) throw error
   // Meno righe del previsto vuol dire righe assenti o già cancellate, purché la classe sia
-  // ancora visibile; senza la classe le regole hanno nascosto le righe, e l'accesso è perso.
+  // ancora visibile e aperta; senza la classe le regole hanno nascosto le righe e l'accesso è
+  // perso, con la classe chiusa le annotazioni sono già state tolte dalla chiusura.
   if ((data ?? []).length < localIds.length) {
-    const k = await client.from('classes').select('id').eq('id', classId).maybeSingle()
+    const k = await client.from('classes').select('id, closed_at').eq('id', classId).maybeSingle()
     if (k.error) throw k.error
     if (!k.data) throw Object.assign(new Error('class not visible'), { code: 'PGRST116' })
+    if (k.data.closed_at) throw Object.assign(new Error('class not found or closed'), { code: 'P0002' })
   }
 }
 

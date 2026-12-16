@@ -138,10 +138,13 @@ describe('fetchClassState, lettura a pagine', () => {
     expect(letture.filter((l) => l.tabella === 'members').map((l) => l.righe)).toEqual([2, 2, 1, 0])
   })
 
-  it('si ferma quando la lettura viene annullata', async () => {
+  it('si ferma quando la lettura viene annullata dopo la prima pagina', async () => {
     const controllo = new AbortController()
-    controllo.abort()
-    const { client } = clientFinto([riga(1)], 1000)
-    await expect(fetchClassState(client, 'c1', controllo.signal)).rejects.toThrow()
+    const righe = Array.from({ length: 5 }, (_, i) => riga(i))
+    const { client, letture } = clientFinto(righe, 2, (n) => {
+      if (n === 1) controllo.abort()
+    })
+    await expect(fetchClassState(client, 'c1', controllo.signal)).rejects.toMatchObject({ name: 'AbortError' })
+    expect(letture.filter((l) => l.tabella === 'annotations')).toHaveLength(1)
   })
 })
