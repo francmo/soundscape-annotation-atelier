@@ -30,6 +30,7 @@ export default function AudioWorkbench() {
   const interactingRef = useRef(false)
   const redrawPendingRef = useRef(false)
   const latestApplyRef = useRef<(() => void) | null>(null)
+  const redrawTimerRef = useRef<number | null>(null)
   const { remote, colorOf, nicknameOf } = useClasse()
   const [isPlaying, setIsPlaying] = useState(false)
   const [currentTime, setCurrentTime] = useState(0)
@@ -99,7 +100,10 @@ export default function AudioWorkbench() {
         redrawPendingRef.current = false
         // Dopo il rilascio React ha già scritto la posizione nuova e rieseguito l'effetto, che
         // ha aggiornato latestApplyRef, quindi questo disegno parte dai dati correnti.
-        window.setTimeout(() => latestApplyRef.current?.(), 0)
+        redrawTimerRef.current = window.setTimeout(() => {
+          redrawTimerRef.current = null
+          latestApplyRef.current?.()
+        }, 0)
       }
       const data = (region as Region & { data?: { kind?: string; annotationId?: string; structureId?: string } }).data
       if (data?.kind === 'selection') {
@@ -127,6 +131,12 @@ export default function AudioWorkbench() {
     setWsInstance(ws)
 
     return () => {
+      // Un disegno rimandato appartiene a questa istanza e si annulla con lei.
+      if (redrawTimerRef.current !== null) window.clearTimeout(redrawTimerRef.current)
+      redrawTimerRef.current = null
+      interactingRef.current = false
+      redrawPendingRef.current = false
+      latestApplyRef.current = null
       ws.destroy()
       wsRef.current = null
       regionsRef.current = null
@@ -142,6 +152,8 @@ export default function AudioWorkbench() {
     if (!regions || !ws || !project) return
 
     const apply = () => {
+      // Il disegno vale solo per l'istanza che l'ha chiesto.
+      if (regionsRef.current !== regions) return
       programmaticRef.current = true
       try {
         draw()
@@ -218,7 +230,12 @@ export default function AudioWorkbench() {
     latestApplyRef.current = apply
     if (ws.getDuration() > 0) {
       if (interactingRef.current) redrawPendingRef.current = true
-      else apply()
+      else {
+        // Il disegno coi dati nuovi rende superfluo quello rimandato al rilascio.
+        if (redrawTimerRef.current !== null) window.clearTimeout(redrawTimerRef.current)
+        redrawTimerRef.current = null
+        apply()
+      }
       return
     }
     // Prima di ready il disegno aspetta l'audio; la funzione restituita da once toglie
