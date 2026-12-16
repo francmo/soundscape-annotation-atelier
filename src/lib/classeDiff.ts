@@ -16,18 +16,39 @@ export function serverIdOf(userId: string, localId: string): string {
   return uuidv5(`${userId}:${localId}`, SPAZIO_ID_SERVER)
 }
 
-/** Vero quando l'annotazione diventa una riga valida della tabella, cioè con tempi finiti,
- * tassonomia e termine presenti. Le altre restano nel solo progetto locale. */
+/** Vero quando l'annotazione diventa una riga valida della tabella, cioè con id, tempi finiti,
+ * tassonomia e termine presenti, testi come stringhe e versione locale leggibile. Le altre
+ * restano nel solo progetto locale (un progetto importato porta i dati com'erano). */
 export function isShareable(a: Annotation): boolean {
   return (
+    typeof a.id === 'string' &&
+    a.id.length >= 1 &&
     Number.isFinite(a.startSec) &&
     Number.isFinite(a.endSec) &&
     typeof a.taxonomy === 'string' &&
-    a.taxonomy.length >= 1 &&
+    a.taxonomy.trim().length >= 1 &&
     a.taxonomy.length <= 32 &&
     typeof a.termId === 'string' &&
-    a.termId.trim().length >= 1
+    a.termId.trim().length >= 1 &&
+    (a.termLabel == null || typeof a.termLabel === 'string') &&
+    (a.note == null || typeof a.note === 'string') &&
+    typeof a.updatedAt === 'string' &&
+    Number.isFinite(Date.parse(a.updatedAt))
   )
+}
+
+/** Termine e etichetta come arrivano alla tabella, gli stessi per invio, confronto e riepilogo. */
+export function termineCondiviso(a: Pick<Annotation, 'termId' | 'termLabel'>): { termId: string; termLabel: string } {
+  const etichetta = typeof a.termLabel === 'string' && a.termLabel.trim() ? a.termLabel : a.termId
+  return { termId: a.termId.slice(0, 120), termLabel: etichetta.slice(0, 160) }
+}
+
+/** Istante di un timestamp ISO in microsecondi, con le cifre oltre il millisecondo che
+ * Postgres scrive in updated_at. */
+export function versioneDi(ts: string): number {
+  const m = /^(.*T\d\d:\d\d:\d\d)(?:\.(\d+))?(.*)$/.exec(ts)
+  if (!m) return Date.parse(ts) * 1000
+  return Date.parse(m[1] + m[3]) * 1000 + Number((m[2] ?? '').padEnd(6, '0').slice(0, 6))
 }
 
 /** Riga della tabella public.annotations, come la restituisce Supabase. */
@@ -62,8 +83,13 @@ export interface RemoteAnnotation {
   deleted?: boolean
 }
 
-/** Stato inviato, con l'updatedAt dell'ultima versione mandata per ogni id locale. */
+/** Stato inviato, con l'updatedAt dell'ultima versione mandata per ogni id locale. Il valore
+ * vuoto indica una riga forse presente sul server in una versione da confermare (invio in
+ * corso o fallito, versione diversa trovata al rientro), così una rimozione locale parte comunque.
+ * Gli oggetti nascono senza prototipo, perché gli id importati sono testi qualsiasi. */
 export type SyncedState = Record<string, string>
+
+const statoVuoto = (): SyncedState => Object.create(null) as SyncedState
 
 export interface SyncPlan {
   /** Annotazioni nuove o cambiate da inviare. */
@@ -75,7 +101,8 @@ export interface SyncPlan {
 /** Piano d'invio sulle sole annotazioni condivisibili. Una già inviata che smette di
  * esserlo conta come tolta e si segna cancellata. */
 export function planSync(local: Annotation[], synced: SyncedState): SyncPlan {
-  const condivisibili = local.filter(isShareable)
+  // Un id ripetuto nel progetto vale una volta sola, con l'ultima annotazione.
+  const condivisibili = [...new Map(local.filter(isShareable).map((a) => [a.id, a])).values()]
   const upserts = condivisibili.filter((a) => synced[a.id] !== a.updatedAt)
   const presenti = new Set(condivisibili.map((a) => a.id))
   const deletes = Object.keys(synced).filter((id) => !presenti.has(id))
@@ -84,9 +111,17 @@ export function planSync(local: Annotation[], synced: SyncedState): SyncPlan {
 
 /** Stato inviato dopo un piano andato a buon fine. */
 export function applyPlan(synced: SyncedState, plan: SyncPlan): SyncedState {
-  const next: SyncedState = { ...synced }
+  const next = Object.assign(statoVuoto(), synced)
   for (const a of plan.upserts) next[a.id] = a.updatedAt
   for (const id of plan.deletes) delete next[id]
+  return next
+}
+
+/** Stato prima di un invio. Gli id nuovi diventano righe forse presenti sul server, così una
+ * risposta persa dopo un inserimento riuscito lascia comunque partire la rimozione successiva. */
+export function segnaInCorso(synced: SyncedState, upserts: Annotation[]): SyncedState {
+  const next = Object.assign(statoVuoto(), synced)
+  for (const a of upserts) if (!(a.id in next)) next[a.id] = ''
   return next
 }
 
@@ -98,15 +133,15 @@ export function toRow(
   userId: string,
 ): Omit<AnnotationRow, 'author' | 'updated_at' | 'deleted_at'> {
   const start = Math.max(0, a.startSec)
-  const etichetta = typeof a.termLabel === 'string' && a.termLabel.trim() ? a.termLabel : a.termId
+  const { termId, termLabel } = termineCondiviso(a)
   return {
     id: serverIdOf(userId, a.id),
     class_id: classId,
     start_sec: start,
     end_sec: Math.max(start, a.endSec),
     taxonomy: a.taxonomy,
-    term_id: a.termId.slice(0, 120),
-    term_label: etichetta.slice(0, 160),
+    term_id: termId,
+    term_label: termLabel,
     note: (a.note ?? '').slice(0, 1000),
     color: /^#[0-9a-fA-F]{6}$/.test(a.color) ? a.color : '#94a3b8',
   }
@@ -137,7 +172,7 @@ export function applyRemoteRow(
 ): Record<string, RemoteAnnotation> {
   if (row.author === myUserId) return current
   const presente = current[row.id]
-  if (presente && Date.parse(presente.updatedAt) > Date.parse(row.updated_at)) return current
+  if (presente && versioneDi(presente.updatedAt) > versioneDi(row.updated_at)) return current
   return { ...current, [row.id]: row.deleted_at ? { ...fromRow(row), deleted: true } : fromRow(row) }
 }
 
@@ -156,26 +191,36 @@ function sameContent(r: AnnotationRow, atteso: Omit<AnnotationRow, 'author' | 'u
 }
 
 /** Stato di partenza quando si entra in una classe, dalle righe lette sul server. Una propria
- * riga si riconosce dall'id derivato. Se l'annotazione locale corrispondente ha lo stesso
- * contenuto della riga, vale già inviata e parte solo alla modifica successiva; se è cambiata
- * (per esempio offline, prima di una ricarica) resta fuori dallo stato inviato e si ripropone.
- * Una propria riga senza annotazione locale resta nella classe, fuori dallo stato inviato,
- * così il rientro con un progetto diverso lascia intatte le annotazioni condivise prima. Le
- * righe degli altri formano la mappa remota. */
+ * riga si riconosce dall'id derivato e, se l'annotazione locale corrispondente c'è, conta come
+ * presente sul server. Con una versione confermata da questo dispositivo (`confermati`, salvata
+ * a ogni invio riuscito) decide la versione, così una copia locale più recente si invia e una
+ * uguale o più vecchia, rimasta indietro per una ricarica prima dell'autosalvataggio, lascia sul
+ * server quella già inviata. Senza versione confermata decide il contenuto. Una riga da inviare
+ * entra nello stato col valore vuoto, così anche la sua rimozione locale arriva alla classe. Una
+ * propria riga senza annotazione locale resta nella classe, fuori dallo stato inviato, così il
+ * rientro con un progetto diverso lascia intatte le annotazioni condivise prima. Le righe degli
+ * altri formano la mappa remota. */
 export function reconcileOnJoin(
   local: Annotation[],
   rows: AnnotationRow[],
   myUserId: string,
+  confermati: Record<string, string> = {},
 ): { synced: SyncedState; others: Record<string, RemoteAnnotation> } {
   const localByServerId = new Map(local.filter(isShareable).map((a) => [serverIdOf(myUserId, a.id), a]))
-  const synced: SyncedState = {}
+  const synced = statoVuoto()
   let others: Record<string, RemoteAnnotation> = {}
   for (const r of rows) {
-    if (r.author === myUserId) {
-      const mine = localByServerId.get(r.id)
-      if (mine && !r.deleted_at && sameContent(r, toRow(mine, r.class_id, myUserId))) synced[mine.id] = mine.updatedAt
-    } else {
+    if (r.author !== myUserId) {
       others = applyRemoteRow(others, r, myUserId)
+      continue
+    }
+    const mine = localByServerId.get(r.id)
+    if (!mine || r.deleted_at) continue
+    const confermata = Object.prototype.hasOwnProperty.call(confermati, mine.id) ? confermati[mine.id] : ''
+    if (typeof confermata === 'string' && confermata) {
+      synced[mine.id] = versioneDi(mine.updatedAt) > versioneDi(confermata) ? '' : mine.updatedAt
+    } else {
+      synced[mine.id] = sameContent(r, toRow(mine, r.class_id, myUserId)) ? mine.updatedAt : ''
     }
   }
   return { synced, others }

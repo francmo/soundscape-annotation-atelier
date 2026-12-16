@@ -5,6 +5,9 @@ import {
   applyRemoteRow,
   colorForMember,
   isShareable,
+  segnaInCorso,
+  termineCondiviso,
+  versioneDi,
   normalizeCode,
   normalizeNickname,
   planSync,
@@ -16,6 +19,13 @@ import {
 } from './classeDiff'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+// Versioni locali (updatedAt), in ordine.
+const T = '2026-12-16T10:00:00.000Z'
+const T1 = '2026-12-16T10:00:01.000Z'
+const T2 = '2026-12-16T10:00:02.000Z'
+const T3 = '2026-12-16T10:00:03.000Z'
+const T2_NUOVO = '2026-12-16T10:00:04.000Z'
+const T_LOCALE = '2026-12-16T10:00:05.000Z'
 
 function ann(id: string, updatedAt: string, extra: Partial<Annotation> = {}): Annotation {
   return {
@@ -53,22 +63,22 @@ function row(id: string, author: string, extra: Partial<AnnotationRow> = {}): An
 
 describe('planSync', () => {
   it('invia le annotazioni nuove e quelle cambiate, cancella quelle tolte', () => {
-    const local = [ann('a', 't1'), ann('b', 't2-nuovo')]
-    const synced = { b: 't2', c: 't3' }
+    const local = [ann('a', T1), ann('b', T2_NUOVO)]
+    const synced = { b: T2, c: T3 }
     const plan = planSync(local, synced)
     expect(plan.upserts.map((a) => a.id)).toEqual(['a', 'b'])
     expect(plan.deletes).toEqual(['c'])
-    expect(applyPlan(synced, plan)).toEqual({ a: 't1', b: 't2-nuovo' })
+    expect(applyPlan(synced, plan)).toEqual({ a: T1, b: T2_NUOVO })
   })
 
   it('non manda nulla quando tutto è già inviato', () => {
-    const local = [ann('a', 't1')]
-    expect(planSync(local, { a: 't1' })).toEqual({ upserts: [], deletes: [] })
+    const local = [ann('a', T1)]
+    expect(planSync(local, { a: T1 })).toEqual({ upserts: [], deletes: [] })
   })
 
   it('lascia fuori le annotazioni non condivisibili e cancella quelle già inviate', () => {
-    const local = [ann('a', 't1', { startSec: Number.NaN }), ann('b', 't2', { termId: '  ' })]
-    expect(planSync(local, { a: 't1' })).toEqual({ upserts: [], deletes: ['a'] })
+    const local = [ann('a', T1, { startSec: Number.NaN }), ann('b', T2, { termId: '  ' })]
+    expect(planSync(local, { a: T1 })).toEqual({ upserts: [], deletes: ['a'] })
   })
 })
 
@@ -84,16 +94,16 @@ describe('serverIdOf', () => {
 
 describe('isShareable', () => {
   it('vuole tempi finiti, tassonomia e termine', () => {
-    expect(isShareable(ann('a', 't'))).toBe(true)
-    expect(isShareable(ann('a', 't', { endSec: Number.POSITIVE_INFINITY }))).toBe(false)
-    expect(isShareable(ann('a', 't', { termId: '' }))).toBe(false)
-    expect(isShareable({ ...ann('a', 't'), taxonomy: undefined } as unknown as Annotation)).toBe(false)
+    expect(isShareable(ann('a', T))).toBe(true)
+    expect(isShareable(ann('a', T, { endSec: Number.POSITIVE_INFINITY }))).toBe(false)
+    expect(isShareable(ann('a', T, { termId: '' }))).toBe(false)
+    expect(isShareable({ ...ann('a', T), taxonomy: undefined } as unknown as Annotation)).toBe(false)
   })
 })
 
 describe('toRow', () => {
   it('rispetta i vincoli della tabella', () => {
-    const r = toRow(ann('a', 't', { startSec: -1, endSec: -3, color: 'rosso', termLabel: 'x'.repeat(200) }), 'c1', 'io')
+    const r = toRow(ann('a', T, { startSec: -1, endSec: -3, color: 'rosso', termLabel: 'x'.repeat(200) }), 'c1', 'io')
     expect(r.start_sec).toBe(0)
     expect(r.end_sec).toBeGreaterThanOrEqual(r.start_sec)
     expect(r.color).toBe('#94a3b8')
@@ -102,7 +112,7 @@ describe('toRow', () => {
   })
 
   it('usa l\'id derivato, sostituisce un\'etichetta vuota col termine e accorcia il termine', () => {
-    const r = toRow(ann('a', 't', { termLabel: '  ', termId: 'k'.repeat(130) }), 'c1', 'io')
+    const r = toRow(ann('a', T, { termLabel: '  ', termId: 'k'.repeat(130) }), 'c1', 'io')
     expect(r.id).toBe(serverIdOf('io', 'a'))
     expect(r.term_id).toHaveLength(120)
     expect(r.term_label).toBe('k'.repeat(130))
@@ -201,35 +211,35 @@ describe('reconcileOnJoin', () => {
       row(serverIdOf('io', 'mia-anche-qui'), 'io'),
       row('sua', 'altro'),
     ]
-    const { synced, others } = reconcileOnJoin([ann('mia-anche-qui', 't-locale')], righe, 'io')
-    expect(synced).toEqual({ 'mia-anche-qui': 't-locale' })
+    const { synced, others } = reconcileOnJoin([ann('mia-anche-qui', T_LOCALE)], righe, 'io')
+    expect(synced).toEqual({ 'mia-anche-qui': T_LOCALE })
     expect(Object.keys(others)).toEqual(['sua'])
     // Con lo stato così ricostruito il primo invio non segna nulla come cancellato.
-    expect(planSync([ann('mia-anche-qui', 't-locale')], synced)).toEqual({ upserts: [], deletes: [] })
+    expect(planSync([ann('mia-anche-qui', T_LOCALE)], synced)).toEqual({ upserts: [], deletes: [] })
   })
 
   it('rimanda una propria annotazione rimossa sul server ma ancora presente nel progetto', () => {
     const righe = [row(serverIdOf('io', 'a'), 'io', { deleted_at: '2026-12-13T11:00:00Z' })]
-    const { synced } = reconcileOnJoin([ann('a', 't1')], righe, 'io')
+    const { synced } = reconcileOnJoin([ann('a', T1)], righe, 'io')
     expect(synced).toEqual({})
-    expect(planSync([ann('a', 't1')], synced).upserts.map((a) => a.id)).toEqual(['a'])
+    expect(planSync([ann('a', T1)], synced).upserts.map((a) => a.id)).toEqual(['a'])
   })
 
   it('tratta come altrui la riga di un altro autore con lo stesso id locale', () => {
     const righe = [row(serverIdOf('altro', 'a'), 'altro')]
-    const { synced, others } = reconcileOnJoin([ann('a', 't1')], righe, 'io')
+    const { synced, others } = reconcileOnJoin([ann('a', T1)], righe, 'io')
     expect(synced).toEqual({})
     expect(Object.keys(others)).toEqual([serverIdOf('altro', 'a')])
-    expect(planSync([ann('a', 't1')], synced).upserts.map((a) => a.id)).toEqual(['a'])
+    expect(planSync([ann('a', T1)], synced).upserts.map((a) => a.id)).toEqual(['a'])
   })
 
   it('ripropone una propria annotazione cambiata in locale dopo l\'ultimo invio', () => {
-    const spostata = ann('a', 't2', { startSec: 1.5 })
-    const conNota = ann('b', 't2', { note: 'scritta offline' })
-    const uguale = ann('c', 't1')
+    const spostata = ann('a', T2, { startSec: 1.5 })
+    const conNota = ann('b', T2, { note: 'scritta offline' })
+    const uguale = ann('c', T1)
     const righe = [row(serverIdOf('io', 'a'), 'io'), row(serverIdOf('io', 'b'), 'io'), row(serverIdOf('io', 'c'), 'io')]
     const { synced } = reconcileOnJoin([spostata, conNota, uguale], righe, 'io')
-    expect(synced).toEqual({ c: 't1' })
+    expect(synced).toEqual({ a: '', b: '', c: T1 })
     expect(planSync([spostata, conNota, uguale], synced).upserts.map((x) => x.id)).toEqual(['a', 'b'])
   })
 
@@ -237,5 +247,69 @@ describe('reconcileOnJoin', () => {
     const righe = [row('b', 'altro', { deleted_at: '2026-12-13T11:00:00Z', updated_at: '2026-12-13T11:00:00Z' })]
     const { others } = reconcileOnJoin([], righe, 'io')
     expect(others.b.deleted).toBe(true)
+  })
+})
+
+describe('dati importati e stato inviato', () => {
+  it('lascia nel progetto le annotazioni con nota, versione o tassonomia illeggibili', () => {
+    expect(isShareable({ ...ann('a', T1), note: 42 } as unknown as Annotation)).toBe(false)
+    expect(isShareable({ ...ann('a', T1), updatedAt: undefined } as unknown as Annotation)).toBe(false)
+    expect(isShareable(ann('a', 'ieri'))).toBe(false)
+    expect(isShareable(ann('a', T1, { taxonomy: '   ' as Annotation['taxonomy'] }))).toBe(false)
+    expect(isShareable(ann('', T1))).toBe(false)
+  })
+
+  it('invia una sola volta un id ripetuto nel progetto', () => {
+    const plan = planSync([ann('a', T1), ann('a', T2, { note: 'seconda' })], {})
+    expect(plan.upserts).toHaveLength(1)
+    expect(plan.upserts[0].note).toBe('seconda')
+  })
+
+  it('tratta __proto__ come un id qualsiasi', () => {
+    const dopo = applyPlan(segnaInCorso({}, [ann('__proto__', T1)]), { upserts: [ann('__proto__', T1)], deletes: [] })
+    expect(Object.keys(dopo)).toEqual(['__proto__'])
+    expect(planSync([], dopo).deletes).toEqual(['__proto__'])
+  })
+
+  it('segna come forse presenti sul server gli id in invio, così la rimozione parte anche dopo un invio fallito', () => {
+    const inCorso = segnaInCorso({ b: T2 }, [ann('a', T1), ann('b', T3)])
+    expect(inCorso).toEqual({ a: '', b: T2 })
+    expect(planSync([ann('b', T3)], inCorso).deletes).toEqual(['a'])
+  })
+
+  it('normalizza termine ed etichetta come la tabella', () => {
+    expect(termineCondiviso({ termId: 'k'.repeat(130), termLabel: ' ' })).toEqual({ termId: 'k'.repeat(120), termLabel: 'k'.repeat(130) })
+  })
+})
+
+describe('versioni al microsecondo', () => {
+  it('ordina due versioni nello stesso millisecondo', () => {
+    expect(versioneDi('2026-12-16T10:00:00.123456+00:00')).toBeGreaterThan(versioneDi('2026-12-16T10:00:00.123455+00:00'))
+    expect(versioneDi('2026-12-16T10:00:00Z')).toBe(Date.parse('2026-12-16T10:00:00Z') * 1000)
+  })
+
+  it('tiene la versione più recente anche nello stesso millisecondo', () => {
+    const nuova = applyRemoteRow({}, row('x', 'altro', { updated_at: '2026-12-16T10:00:00.123402+00:00', note: 'nuova' }), 'io')
+    const dopo = applyRemoteRow(nuova, row('x', 'altro', { updated_at: '2026-12-16T10:00:00.123401+00:00', note: 'vecchia' }), 'io')
+    expect(dopo.x.note).toBe('nuova')
+  })
+})
+
+describe('reconcileOnJoin con le versioni confermate', () => {
+  const righe = [row(serverIdOf('io', 'a'), 'io', { start_sec: 9 })]
+  it('invia una copia locale più recente della versione confermata', () => {
+    const { synced } = reconcileOnJoin([ann('a', T3)], righe, 'io', { a: T2 })
+    expect(synced).toEqual({ a: '' })
+  })
+
+  it('lascia sul server la versione confermata quando la copia locale è più vecchia', () => {
+    const { synced } = reconcileOnJoin([ann('a', T1)], righe, 'io', { a: T2 })
+    expect(synced).toEqual({ a: T1 })
+    expect(planSync([ann('a', T1)], synced).upserts).toEqual([])
+  })
+
+  it('senza versione confermata decide il contenuto', () => {
+    const { synced } = reconcileOnJoin([ann('a', T1)], righe, 'io', { __proto__: T2 } as Record<string, string>)
+    expect(synced).toEqual({ a: '' })
   })
 })
