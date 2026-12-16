@@ -5,7 +5,13 @@ import {
   applyRemoteRow,
   colorForMember,
   isShareable,
+  leggiRegistro,
+  registraInvii,
+  registraRimozioni,
+  registroVuoto,
   segnaInCorso,
+  testoPerTabella,
+  type RegistroInviati,
   termineCondiviso,
   versioneDi,
   normalizeCode,
@@ -295,21 +301,71 @@ describe('versioni al microsecondo', () => {
   })
 })
 
-describe('reconcileOnJoin con le versioni confermate', () => {
+describe('reconcileOnJoin con il registro del dispositivo', () => {
   const righe = [row(serverIdOf('io', 'a'), 'io', { start_sec: 9 })]
+  const reg = (extra: Partial<RegistroInviati>): RegistroInviati => ({ ...registroVuoto('p1'), ...extra })
+
   it('invia una copia locale più recente della versione confermata', () => {
-    const { synced } = reconcileOnJoin([ann('a', T3)], righe, 'io', { a: T2 })
-    expect(synced).toEqual({ a: '' })
+    expect(reconcileOnJoin([ann('a', T3)], righe, 'io', reg({ versioni: { a: T2 } }), 'p1').synced).toEqual({ a: '' })
   })
 
   it('lascia sul server la versione confermata quando la copia locale è più vecchia', () => {
-    const { synced } = reconcileOnJoin([ann('a', T1)], righe, 'io', { a: T2 })
+    const { synced } = reconcileOnJoin([ann('a', T1)], righe, 'io', reg({ versioni: { a: T2 } }), 'p1')
     expect(synced).toEqual({ a: T1 })
     expect(planSync([ann('a', T1)], synced).upserts).toEqual([])
   })
 
   it('senza versione confermata decide il contenuto', () => {
-    const { synced } = reconcileOnJoin([ann('a', T1)], righe, 'io', { __proto__: T2 } as Record<string, string>)
-    expect(synced).toEqual({ a: '' })
+    expect(reconcileOnJoin([ann('a', T1)], righe, 'io', registroVuoto('p1'), 'p1').synced).toEqual({ a: '' })
+  })
+
+  it('cancella una riga confermata da questo progetto e tolta in locale prima della ricarica', () => {
+    const { synced } = reconcileOnJoin([], righe, 'io', reg({ versioni: { a: T2 } }), 'p1')
+    expect(planSync([], synced).deletes).toEqual(['a'])
+  })
+
+  it('con un altro progetto lascia la riga nella classe', () => {
+    expect(reconcileOnJoin([], righe, 'io', reg({ versioni: { a: T2 } }), 'p2').synced).toEqual({})
+  })
+
+  it('tiene fuori dalla classe una copia locale più vecchia di una cancellazione confermata', () => {
+    const cancellata = [row(serverIdOf('io', 'a'), 'io', { deleted_at: T3 })]
+    const { synced } = reconcileOnJoin([ann('a', T1)], cancellata, 'io', reg({ rimosse: { a: T2 } }), 'p1')
+    expect(planSync([ann('a', T1)], synced)).toEqual({ upserts: [], deletes: [] })
+  })
+
+  it('ripropone una riga cancellata e poi modificata in locale', () => {
+    const cancellata = [row(serverIdOf('io', 'a'), 'io', { deleted_at: T3 })]
+    const { synced } = reconcileOnJoin([ann('a', T3)], cancellata, 'io', reg({ rimosse: { a: T2 } }), 'p1')
+    expect(planSync([ann('a', T3)], synced).upserts.map((x) => x.id)).toEqual(['a'])
+  })
+})
+
+describe('registro del dispositivo', () => {
+  it('legge solo voci valide', () => {
+    const r = leggiRegistro({ progetto: 'p1', versioni: { a: T1, b: 'ieri', c: 3 }, rimosse: ['x'], salvatoIl: T2 })
+    expect(r.progetto).toBe('p1')
+    expect({ ...r.versioni }).toEqual({ a: T1 })
+    expect({ ...r.rimosse }).toEqual({})
+    expect(r.salvatoIl).toBe(T2)
+    expect({ ...leggiRegistro([1, 2]).versioni }).toEqual({})
+    expect(leggiRegistro(null).progetto).toBeNull()
+  })
+
+  it('aggiorna solo gli id confermati e conserva le altre conferme', () => {
+    let r = registraInvii(registroVuoto('p1'), [ann('a', T3)], T3)
+    r = registraInvii(r, [ann('b', T1)], T3)
+    expect({ ...r.versioni }).toEqual({ a: T3, b: T1 })
+    r = registraRimozioni(r, ['a'], T3)
+    expect({ ...r.versioni }).toEqual({ b: T1 })
+    expect({ ...r.rimosse }).toEqual({ a: T3 })
+    r = registraInvii(r, [ann('a', T2_NUOVO)], T2_NUOVO)
+    expect({ ...r.rimosse }).toEqual({})
+  })
+
+  it('accorcia i testi per caratteri interi e toglie il carattere nullo', () => {
+    expect(testoPerTabella('ab\u0000c', 10)).toBe('abc')
+    expect(testoPerTabella('😀😀😀', 2)).toBe('😀😀')
+    expect(isShareable(null as unknown as Annotation)).toBe(false)
   })
 })

@@ -21,6 +21,8 @@ export function serverIdOf(userId: string, localId: string): string {
  * restano nel solo progetto locale (un progetto importato porta i dati com'erano). */
 export function isShareable(a: Annotation): boolean {
   return (
+    typeof a === 'object' &&
+    a !== null &&
     typeof a.id === 'string' &&
     a.id.length >= 1 &&
     Number.isFinite(a.startSec) &&
@@ -38,9 +40,23 @@ export function isShareable(a: Annotation): boolean {
 }
 
 /** Termine e etichetta come arrivano alla tabella, gli stessi per invio, confronto e riepilogo. */
+/** Testo per una colonna di Postgres, senza il carattere nullo (che il tipo text rifiuta) e
+ * accorciato per caratteri interi, così una coppia surrogata resta intera. */
+export function testoPerTabella(t: string, massimo: number): string {
+  const pulito = t.split('\u0000').join('')
+  const caratteri = Array.from(pulito)
+  return caratteri.length > massimo ? caratteri.slice(0, massimo).join('') : pulito
+}
+
 export function termineCondiviso(a: Pick<Annotation, 'termId' | 'termLabel'>): { termId: string; termLabel: string } {
   const etichetta = typeof a.termLabel === 'string' && a.termLabel.trim() ? a.termLabel : a.termId
-  return { termId: a.termId.slice(0, 120), termLabel: etichetta.slice(0, 160) }
+  return { termId: testoPerTabella(a.termId, 120), termLabel: testoPerTabella(etichetta, 160) }
+}
+
+/** Annotazioni che entrano nella classe, una per id (l'ultima), le stesse per invio, riepilogo
+ * e pannello d'ingresso. */
+export function condivisibili(local: Annotation[]): Annotation[] {
+  return [...new Map(local.filter(isShareable).map((a) => [a.id, a])).values()]
 }
 
 /** Istante di un timestamp ISO in microsecondi, con le cifre oltre il millisecondo che
@@ -102,9 +118,9 @@ export interface SyncPlan {
  * esserlo conta come tolta e si segna cancellata. */
 export function planSync(local: Annotation[], synced: SyncedState): SyncPlan {
   // Un id ripetuto nel progetto vale una volta sola, con l'ultima annotazione.
-  const condivisibili = [...new Map(local.filter(isShareable).map((a) => [a.id, a])).values()]
-  const upserts = condivisibili.filter((a) => synced[a.id] !== a.updatedAt)
-  const presenti = new Set(condivisibili.map((a) => a.id))
+  const scelte = condivisibili(local)
+  const upserts = scelte.filter((a) => synced[a.id] !== a.updatedAt)
+  const presenti = new Set(scelte.map((a) => a.id))
   const deletes = Object.keys(synced).filter((id) => !presenti.has(id))
   return { upserts, deletes }
 }
@@ -142,8 +158,8 @@ export function toRow(
     taxonomy: a.taxonomy,
     term_id: termId,
     term_label: termLabel,
-    note: (a.note ?? '').slice(0, 1000),
-    color: /^#[0-9a-fA-F]{6}$/.test(a.color) ? a.color : '#94a3b8',
+    note: testoPerTabella(typeof a.note === 'string' ? a.note : '', 1000),
+    color: typeof a.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(a.color) ? a.color : '#94a3b8',
   }
 }
 
@@ -190,23 +206,84 @@ function sameContent(r: AnnotationRow, atteso: Omit<AnnotationRow, 'author' | 'u
   )
 }
 
-/** Stato di partenza quando si entra in una classe, dalle righe lette sul server. Una propria
- * riga si riconosce dall'id derivato e, se l'annotazione locale corrispondente c'è, conta come
- * presente sul server. Con una versione confermata da questo dispositivo (`confermati`, salvata
- * a ogni invio riuscito) decide la versione, così una copia locale più recente si invia e una
- * uguale o più vecchia, rimasta indietro per una ricarica prima dell'autosalvataggio, lascia sul
- * server quella già inviata. Senza versione confermata decide il contenuto. Una riga da inviare
- * entra nello stato col valore vuoto, così anche la sua rimozione locale arriva alla classe. Una
- * propria riga senza annotazione locale resta nella classe, fuori dallo stato inviato, così il
- * rientro con un progetto diverso lascia intatte le annotazioni condivise prima. Le righe degli
- * altri formano la mappa remota. */
+/** Registro salvato nel browser per classe e utente, aggiornato solo dagli esiti del server.
+ * `progetto` è il progetto locale con cui si condivide; `versioni` dà, per id locale, la
+ * versione (updatedAt) dell'ultima scrittura confermata; `rimosse` l'istante dell'ultima
+ * cancellazione confermata. Le versioni vengono tutte dall'orologio di questo dispositivo. */
+export interface RegistroInviati {
+  progetto: string | null
+  versioni: Record<string, string>
+  rimosse: Record<string, string>
+  salvatoIl: string
+}
+
+export function registroVuoto(progetto: string | null = null): RegistroInviati {
+  return { progetto, versioni: statoVuoto(), rimosse: statoVuoto(), salvatoIl: new Date(0).toISOString() }
+}
+
+const versioneValida = (v: unknown): v is string => typeof v === 'string' && Number.isFinite(Date.parse(v))
+
+/** Registro letto dal browser con le sole voci valide; una forma diversa vale registro vuoto. */
+export function leggiRegistro(grezzo: unknown): RegistroInviati {
+  const r = registroVuoto()
+  if (!grezzo || typeof grezzo !== 'object' || Array.isArray(grezzo)) return r
+  const g = grezzo as Record<string, unknown>
+  if (typeof g.progetto === 'string') r.progetto = g.progetto
+  for (const [campo, dest] of [['versioni', r.versioni], ['rimosse', r.rimosse]] as const) {
+    const sorgente = g[campo]
+    if (!sorgente || typeof sorgente !== 'object' || Array.isArray(sorgente)) continue
+    for (const [id, v] of Object.entries(sorgente as Record<string, unknown>)) if (versioneValida(v)) dest[id] = v
+  }
+  if (versioneValida(g.salvatoIl)) r.salvatoIl = g.salvatoIl
+  return r
+}
+
+/** Registro dopo scritture confermate dal server. */
+export function registraInvii(r: RegistroInviati, inviate: Annotation[], adesso: string): RegistroInviati {
+  const versioni = Object.assign(statoVuoto(), r.versioni)
+  const rimosse = Object.assign(statoVuoto(), r.rimosse)
+  for (const a of inviate) {
+    versioni[a.id] = a.updatedAt
+    delete rimosse[a.id]
+  }
+  return { ...r, versioni, rimosse, salvatoIl: adesso }
+}
+
+/** Registro dopo cancellazioni confermate dal server. */
+export function registraRimozioni(r: RegistroInviati, ids: string[], adesso: string): RegistroInviati {
+  const versioni = Object.assign(statoVuoto(), r.versioni)
+  const rimosse = Object.assign(statoVuoto(), r.rimosse)
+  for (const id of ids) {
+    delete versioni[id]
+    rimosse[id] = adesso
+  }
+  return { ...r, versioni, rimosse, salvatoIl: adesso }
+}
+
+/** Stato di partenza quando si entra in una classe, dalle righe lette sul server e dal registro
+ * di questo dispositivo. Una propria riga si riconosce dall'id derivato.
+ * - Con l'annotazione locale e la riga attiva decide la versione confermata, se c'è (una copia
+ *   locale più recente si invia, una uguale o più vecchia lascia la versione del server),
+ *   altrimenti il contenuto. Una riga da inviare entra nello stato col valore vuoto.
+ * - Con l'annotazione locale e la riga cancellata, una cancellazione confermata dopo l'ultima
+ *   modifica locale lascia la copia locale fuori dalla classe finché non cambia; senza
+ *   cancellazione confermata la riga si ripropone.
+ * - Senza annotazione locale, una riga confermata da questo stesso progetto è stata tolta prima
+ *   della ricarica, anche senza rete, e il piano la cancella; con un progetto diverso la riga
+ *   resta nella classe, così il rientro con un altro progetto lascia intatte le condivisioni.
+ * Le righe degli altri formano la mappa remota. */
 export function reconcileOnJoin(
   local: Annotation[],
   rows: AnnotationRow[],
   myUserId: string,
-  confermati: Record<string, string> = {},
+  registro: RegistroInviati = registroVuoto(),
+  progettoCorrente: string | null = null,
 ): { synced: SyncedState; others: Record<string, RemoteAnnotation> } {
-  const localByServerId = new Map(local.filter(isShareable).map((a) => [serverIdOf(myUserId, a.id), a]))
+  const localByServerId = new Map(condivisibili(local).map((a) => [serverIdOf(myUserId, a.id), a]))
+  const stessoProgetto = registro.progetto !== null && registro.progetto === progettoCorrente
+  const confermateByServerId = new Map(
+    stessoProgetto ? Object.keys(registro.versioni).map((id) => [serverIdOf(myUserId, id), id] as const) : [],
+  )
   const synced = statoVuoto()
   let others: Record<string, RemoteAnnotation> = {}
   for (const r of rows) {
@@ -215,13 +292,19 @@ export function reconcileOnJoin(
       continue
     }
     const mine = localByServerId.get(r.id)
-    if (!mine || r.deleted_at) continue
-    const confermata = Object.prototype.hasOwnProperty.call(confermati, mine.id) ? confermati[mine.id] : ''
-    if (typeof confermata === 'string' && confermata) {
-      synced[mine.id] = versioneDi(mine.updatedAt) > versioneDi(confermata) ? '' : mine.updatedAt
-    } else {
-      synced[mine.id] = sameContent(r, toRow(mine, r.class_id, myUserId)) ? mine.updatedAt : ''
+    if (!mine) {
+      const idLocale = confermateByServerId.get(r.id)
+      if (idLocale !== undefined && !r.deleted_at) synced[idLocale] = ''
+      continue
     }
+    if (r.deleted_at) {
+      const rimossa = registro.rimosse[mine.id]
+      if (rimossa && versioneDi(mine.updatedAt) <= versioneDi(rimossa)) synced[mine.id] = mine.updatedAt
+      continue
+    }
+    const confermata = registro.versioni[mine.id]
+    if (confermata) synced[mine.id] = versioneDi(mine.updatedAt) > versioneDi(confermata) ? '' : mine.updatedAt
+    else synced[mine.id] = sameContent(r, toRow(mine, r.class_id, myUserId)) ? mine.updatedAt : ''
   }
   return { synced, others }
 }
