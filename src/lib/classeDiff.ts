@@ -38,7 +38,6 @@ export function isShareable(a: Annotation): boolean {
   )
 }
 
-/** Termine e etichetta come arrivano alla tabella, gli stessi per invio, confronto e riepilogo. */
 /** Testo per una colonna di Postgres, senza il carattere nullo (che il tipo text rifiuta) e
  * accorciato per caratteri interi, così una coppia surrogata resta intera. */
 export function testoPerTabella(t: string, massimo: number): string {
@@ -49,6 +48,7 @@ export function testoPerTabella(t: string, massimo: number): string {
   return caratteri.length > massimo ? caratteri.slice(0, massimo).join('') : pulito
 }
 
+/** Termine ed etichetta come arrivano alla tabella, gli stessi per invio, confronto e riepilogo. */
 export function termineCondiviso(a: Pick<Annotation, 'termId' | 'termLabel'>): { termId: string; termLabel: string } {
   const termId = testoPerTabella(a.termId, 120)
   const etichetta = typeof a.termLabel === 'string' ? testoPerTabella(a.termLabel, 160) : ''
