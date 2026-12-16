@@ -46,7 +46,7 @@
       "Controlled vocabulary: Schaeffer, Smalley, Schafer, Krause, Chion",
       "Time markers with drag and resize on the waveform",
       "JSON export compatible with the soundscape-audio-analysis toolkit",
-      "Local persistence with IndexedDB, no server upload",
+      "Projects and recordings saved on your device with IndexedDB; the recording always stays there, also in a shared class",
       "Bilingual IT/EN, installable as a PWA"
     ],
     "drop": "Drop the file here",
@@ -224,7 +224,7 @@
     "join": "Join",
     "joinHint": "Open the same audio file as your teacher. The Atelier compares the file fingerprints when you join.",
     "connecting": "Connecting...",
-    "privacy": "The recording stays on your device. Supabase stores the class title and code, the file fingerprint, anonymous user IDs, nicknames, annotations with their notes, and timestamps. Closing the class deletes the shared annotations at once and the rest at the daily clean-up after a day; a class left open is deleted after 30 days.",
+    "privacy": "The recording stays on your device. Supabase stores the class title and code (the suggested title comes from the project or the file name and can be changed), the file fingerprint, anonymous user IDs, nicknames, annotations with their notes, and timestamps. Closing the class deletes the shared annotations at once and the rest at the daily clean-up after a day; a class left open is deleted after 30 days. An anonymous user ID is deleted at the daily clean-up once it is older than 30 days and has no class or annotation left.",
     "shareExisting_one": "Joining also shares the annotation already in this project, with its note.",
     "shareExisting_other": "Joining also shares the {{count}} annotations already in this project, notes included.",
     "projectChanged": "You opened another project, so sharing is paused. Go back to the class project to resume, or leave the class.",
@@ -249,6 +249,7 @@
     "closed": "The class has closed. The shared annotations are deleted, and yours are still in your project.",
     "errors": {
       "notFound": "Code not found, or the class is already closed.",
+      "accessLost": "This device can no longer write to the class (membership removed or class closed). Your annotations stay in your project; to share them again, leave and join with the code.",
       "audioMismatch": "The audio file you opened differs from the class audio. Open the same file as the teacher and try again.",
       "noAudioHash": "The project audio has no fingerprint. Reload the audio file and try again.",
       "auth": "Anonymous sign-in failed. Try again in a moment.",
