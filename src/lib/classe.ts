@@ -119,29 +119,35 @@ export async function leaveClass(client: SupabaseClient, classId: string, userId
   if (count !== 1) throw new Error('membership not removed')
 }
 
-/** Righe per pagina nella lettura delle annotazioni. */
+/** Righe per pagina nelle letture della classe. */
 const PAGINA = 1000
 
-/** Tutte le annotazioni della classe, a pagine ordinate per id. Il conteggio della prima
- * pagina dice quando fermarsi, così la lettura regge anche un massimo di righe dell'API più
- * basso della pagina; senza conteggio si va avanti fino alla pagina vuota. */
-async function leggiAnnotazioni(client: SupabaseClient, classId: string): Promise<AnnotationRow[]> {
-  const righe: AnnotationRow[] = []
-  let totale: number | null = null
+/** Tutte le righe della classe in una tabella, a pagine ordinate per `chiave`, fino alla prima
+ * pagina vuota. Regge un massimo di righe dell'API più basso della pagina e le righe inserite
+ * fra una pagina e l'altra, che finiscono in una pagina seguente o arrivano come evento. Il
+ * segnale annulla la lettura fra una pagina e l'altra e le richieste in corso. */
+async function leggiTutto(
+  client: SupabaseClient,
+  tabella: 'annotations' | 'members',
+  colonne: string,
+  classId: string,
+  chiave: string,
+  segnale?: AbortSignal,
+): Promise<Record<string, unknown>[]> {
+  const righe: Record<string, unknown>[] = []
   let ultimo: string | null = null
   for (;;) {
-    let q = client
-      .from('annotations')
-      .select('*', ultimo === null ? { count: 'exact' } : {})
-      .eq('class_id', classId)
-    if (ultimo !== null) q = q.gt('id', ultimo)
-    const { data, error, count } = await q.order('id').limit(PAGINA)
+    segnale?.throwIfAborted()
+    let q = client.from(tabella).select(colonne).eq('class_id', classId)
+    if (ultimo !== null) q = q.gt(chiave, ultimo)
+    let richiesta = q.order(chiave).limit(PAGINA)
+    if (segnale) richiesta = richiesta.abortSignal(segnale)
+    const { data, error } = await richiesta
     if (error) throw error
-    if (ultimo === null) totale = count ?? null
-    const pagina = (data ?? []) as AnnotationRow[]
+    const pagina = (data ?? []) as unknown as Record<string, unknown>[]
+    if (pagina.length === 0) return righe
     righe.push(...pagina)
-    if (pagina.length === 0 || (totale !== null && righe.length >= totale)) return righe
-    ultimo = pagina[pagina.length - 1].id
+    ultimo = String(pagina[pagina.length - 1][chiave])
   }
 }
 
@@ -150,14 +156,19 @@ async function leggiAnnotazioni(client: SupabaseClient, classId: string): Promis
 export async function fetchClassState(
   client: SupabaseClient,
   classId: string,
+  segnale?: AbortSignal,
 ): Promise<{ info: ClassInfo; members: Member[]; rows: AnnotationRow[] }> {
-  const [k, m, rows] = await Promise.all([
-    client.from('classes').select('id, code, title, audio_sha256, owner, closed_at').eq('id', classId).single(),
-    client.from('members').select('user_id, nickname, joined_at').eq('class_id', classId).order('joined_at'),
-    leggiAnnotazioni(client, classId),
+  let classe = client.from('classes').select('id, code, title, audio_sha256, owner, closed_at').eq('id', classId)
+  if (segnale) classe = classe.abortSignal(segnale)
+  const [k, membri, annotazioni] = await Promise.all([
+    classe.single(),
+    leggiTutto(client, 'members', 'user_id, nickname, joined_at', classId, 'user_id', segnale),
+    leggiTutto(client, 'annotations', '*', classId, 'id', segnale),
   ])
   if (k.error) throw k.error
-  if (m.error) throw m.error
+  const members = (membri as Array<{ user_id: string; nickname: string; joined_at: string }>)
+    .map((x) => ({ userId: x.user_id, nickname: x.nickname, joinedAt: x.joined_at }))
+    .sort((a, b) => a.joinedAt.localeCompare(b.joinedAt))
   return {
     info: {
       id: k.data.id,
@@ -167,8 +178,8 @@ export async function fetchClassState(
       owner: k.data.owner,
       closedAt: k.data.closed_at,
     },
-    members: (m.data ?? []).map((x) => ({ userId: x.user_id, nickname: x.nickname, joinedAt: x.joined_at })),
-    rows,
+    members,
+    rows: annotazioni as unknown as AnnotationRow[],
   }
 }
 
@@ -181,7 +192,8 @@ export async function pushAnnotations(
   items: Annotation[],
 ): Promise<void> {
   if (items.length === 0) return
-  const rows = items.map((a) => ({ ...toRow(a, classId, userId), updated_at: a.updatedAt, deleted_at: null }))
+  // updated_at lo scrive il database; la versione locale resta nel progetto.
+  const rows = items.map((a) => ({ ...toRow(a, classId, userId), deleted_at: null }))
   const { error } = await client.from('annotations').upsert(rows, { onConflict: 'class_id,id' })
   if (error) throw error
 }
@@ -256,8 +268,9 @@ export function subscribeClass(client: SupabaseClient, classId: string, h: Class
       'postgres_changes',
       { event: 'DELETE', schema: 'public', table: 'members', filter: `class_id=eq.${classId}` },
       (payload) => {
-        const r = payload.old as { user_id?: string }
-        if (r.user_id) h.onMember({ userId: r.user_id, nickname: '', joinedAt: '' }, true)
+        // Realtime consegna i DELETE senza controllo RLS, quindi vale solo l'uscita da questa classe.
+        const r = payload.old as { user_id?: string; class_id?: string }
+        if (r.user_id && r.class_id === classId) h.onMember({ userId: r.user_id, nickname: '', joinedAt: '' }, true)
       },
     )
     .on(
