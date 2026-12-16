@@ -22,25 +22,42 @@ function riga(n: number): AnnotationRow {
   }
 }
 
-/** Client finto di PostgREST: la tabella delle annotazioni risponde con al più `massimo` righe
- * per richiesta, come il massimo di righe dell'API, e col conteggio solo quando richiesto. */
-function clientFinto(righe: AnnotationRow[], massimo: number, dopoLettura?: (n: number) => void) {
-  const letture: Array<{ dopo: string | null; righe: number }> = []
+interface MembroFinto {
+  user_id: string
+  nickname: string
+  joined_at: string
+}
+
+/** Il client finto di PostgREST risponde con al più `massimo` righe per richiesta, come il
+ * massimo di righe dell'API, per annotazioni e partecipanti, in ordine di chiave e dopo il
+ * cursore. Il conteggio, quando richiesto, vale per le righe presenti all'istante della pagina,
+ * prima della funzione `dopoLettura` che può aggiungerne. */
+function clientFinto(
+  righe: AnnotationRow[],
+  massimo: number,
+  dopoLettura?: (n: number) => void,
+  membri: MembroFinto[] = [],
+) {
+  const letture: Array<{ tabella: string; dopo: string | null; righe: number }> = []
   const from = (tabella: string) => {
     let dopo: string | null = null
+    let chiave = 'id'
     let limite = Number.POSITIVE_INFINITY
     let conta = false
+    let segnale: AbortSignal | undefined
     const esegui = () => {
+      if (segnale?.aborted) return Promise.reject(new DOMException('annullata', 'AbortError'))
       if (tabella === 'classes')
         return { data: { id: 'c1', code: 'ABCDEF', title: 'Prova', audio_sha256: 'a'.repeat(64), owner: 'u0', closed_at: null }, error: null }
-      if (tabella === 'members') return { data: dopo === null ? [{ user_id: 'u2', nickname: 'B', joined_at: '2' }, { user_id: 'u1', nickname: 'A', joined_at: '1' }] : [], error: null }
-      const pagina = righe
-        .filter((r) => dopo === null || r.id > dopo)
-        .sort((a, b) => (a.id < b.id ? -1 : 1))
+      const sorgente = (tabella === 'members' ? [...membri] : [...righe]) as unknown as Array<Record<string, unknown>>
+      const pagina = sorgente
+        .filter((r) => dopo === null || String(r[chiave]) > dopo)
+        .sort((x, y) => (String(x[chiave]) < String(y[chiave]) ? -1 : 1))
         .slice(0, Math.min(limite, massimo))
-      letture.push({ dopo, righe: pagina.length })
-      dopoLettura?.(letture.length)
-      return { data: pagina, error: null, count: conta ? righe.length : null }
+      const totale = sorgente.length
+      letture.push({ tabella, dopo, righe: pagina.length })
+      if (tabella === 'annotations') dopoLettura?.(letture.filter((l) => l.tabella === 'annotations').length)
+      return { data: pagina, error: null, count: conta ? totale : null }
     }
     const q = {
       select: (_colonne: string, opzioni?: { count?: string }) => {
@@ -48,18 +65,25 @@ function clientFinto(righe: AnnotationRow[], massimo: number, dopoLettura?: (n: 
         return q
       },
       eq: () => q,
-      gt: (_colonna: string, valore: string) => {
+      gt: (colonna: string, valore: string) => {
+        chiave = colonna
         dopo = valore
         return q
       },
-      order: () => q,
+      order: (colonna: string) => {
+        chiave = colonna
+        return q
+      },
       limit: (n: number) => {
         limite = n
         return q
       },
       single: () => q,
-      abortSignal: () => q,
-      then: (ok: (v: unknown) => unknown, ko?: (e: unknown) => unknown) => Promise.resolve(esegui()).then(ok, ko),
+      abortSignal: (s: AbortSignal) => {
+        segnale = s
+        return q
+      },
+      then: (ok: (v: unknown) => unknown, ko?: (e: unknown) => unknown) => Promise.resolve().then(esegui).then(ok, ko),
     }
     return q
   }
@@ -73,8 +97,7 @@ describe('fetchClassState, lettura a pagine', () => {
     const stato = await fetchClassState(client, 'c1')
     expect(stato.rows).toHaveLength(2500)
     expect(new Set(stato.rows.map((r) => r.id)).size).toBe(2500)
-    expect(letture.map((l) => l.righe)).toEqual([1000, 1000, 500, 0])
-    expect(stato.members.map((m) => m.nickname)).toEqual(['A', 'B'])
+    expect(letture.filter((l) => l.tabella === 'annotations').map((l) => l.righe)).toEqual([1000, 1000, 500, 0])
   })
 
   it('regge un massimo di righe dell\'API più basso della pagina', async () => {
@@ -82,17 +105,43 @@ describe('fetchClassState, lettura a pagine', () => {
     const { client, letture } = clientFinto(righe, 300)
     const stato = await fetchClassState(client, 'c1')
     expect(stato.rows).toHaveLength(700)
-    expect(letture.map((l) => l.righe)).toEqual([300, 300, 100, 0])
+    expect(letture.filter((l) => l.tabella === 'annotations').map((l) => l.righe)).toEqual([300, 300, 100, 0])
   })
 
   it('legge anche una riga inserita fra una pagina e l\'altra', async () => {
     const righe = Array.from({ length: 2000 }, (_, i) => riga(i * 2))
-    // Dopo la prima pagina entra una riga con l'id fra il cursore e l'ultima riga vecchia.
+    // Dopo la prima pagina, contata con 2.000 righe, entra una riga con l'id fra il cursore e
+    // l'ultima riga vecchia; un arresto sul conteggio perderebbe proprio l'ultima.
     const { client } = clientFinto(righe, 1000, (n) => {
       if (n === 1) righe.push(riga(2501))
     })
     const stato = await fetchClassState(client, 'c1')
-    expect(stato.rows).toHaveLength(2001)
-    expect(stato.rows.some((r) => r.id === riga(3998).id)).toBe(true)
+    const ids = stato.rows.map((r) => r.id)
+    expect(ids).toHaveLength(2001)
+    expect(ids.filter((id) => id === riga(2501).id)).toHaveLength(1)
+    expect(ids.filter((id) => id === riga(3998).id)).toHaveLength(1)
+  })
+
+  it('chiude con una pagina vuota anche dopo una pagina piena esatta', async () => {
+    const righe = Array.from({ length: 600 }, (_, i) => riga(i))
+    const { client, letture } = clientFinto(righe, 300)
+    const stato = await fetchClassState(client, 'c1')
+    expect(stato.rows).toHaveLength(600)
+    expect(letture.filter((l) => l.tabella === 'annotations').map((l) => l.righe)).toEqual([300, 300, 0])
+  })
+
+  it('legge i partecipanti a pagine per utente e li ordina per ingresso', async () => {
+    const membri = Array.from({ length: 5 }, (_, i) => ({ user_id: `u${i}`, nickname: `N${i}`, joined_at: `2026-12-16T10:00:0${4 - i}Z` }))
+    const { client, letture } = clientFinto([], 2, undefined, membri)
+    const stato = await fetchClassState(client, 'c1')
+    expect(stato.members.map((m) => m.nickname)).toEqual(['N4', 'N3', 'N2', 'N1', 'N0'])
+    expect(letture.filter((l) => l.tabella === 'members').map((l) => l.righe)).toEqual([2, 2, 1, 0])
+  })
+
+  it('si ferma quando la lettura viene annullata', async () => {
+    const controllo = new AbortController()
+    controllo.abort()
+    const { client } = clientFinto([riga(1)], 1000)
+    await expect(fetchClassState(client, 'c1', controllo.signal)).rejects.toThrow()
   })
 })

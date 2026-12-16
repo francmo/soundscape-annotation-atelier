@@ -30,9 +30,10 @@ create table public.members (
 -- src/lib/classeDiff.ts), così due autori con lo stesso id locale scrivono su righe distinte;
 -- la chiave è la coppia (classe, id), così le modifiche locali aggiornano la stessa riga e la
 -- stessa annotazione può stare in due classi senza passare dall'una all'altra. La cancellazione è logica (deleted_at), così viaggia come
--- UPDATE e passa dal filtro per classe e dalle politiche RLS di chi ascolta. Un evento
--- DELETE filtrato su class_id arriva solo con replica identity full, e Realtime non
--- applica le politiche RLS agli eventi DELETE (documentazione di Postgres Changes).
+-- UPDATE e passa dal filtro per classe e dalle politiche RLS di chi ascolta. Realtime non
+-- applica le politiche RLS agli eventi DELETE e ne porta in old la sola chiave primaria
+-- (documentazione di Postgres Changes); il client ascolta i DELETE solo su members, dove la
+-- chiave contiene la classe, e accetta l'uscita solo se old.class_id è la propria classe.
 create table public.annotations (
   id uuid not null,
   class_id uuid not null references public.classes (id) on delete cascade,
