@@ -104,18 +104,19 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
 
   const clearLoadError = useCallback(() => setLoadError(null), [])
 
-  // Progetti il cui audio e' gia' su IndexedDB (l'audio si scrive una volta sola,
+  // Progetti il cui audio è già su IndexedDB, col file scritto (l'audio si scrive una volta sola,
   // pesa; le modifiche successive salvano solo il record del progetto).
-  const audioPersistedRef = useRef<Set<string>>(new Set())
-  // Se l'utente ha gia' caricato/aperto qualcosa, il ripristino non deve sovrascrivere.
+  // per file; un file diverso per lo stesso progetto si riscrive).
+  const audioPersistedRef = useRef<Map<string, Blob>>(new Map())
+  // Se l'utente ha già caricato o aperto qualcosa, il ripristino non deve sovrascrivere.
   const userActedRef = useRef(false)
 
   /** Ultima versione del progetto in attesa del salvataggio ritardato. */
   const salvataggioInAttesaRef = useRef<{ id: string; snapshot: AnnotationProject } | null>(null)
 
-  // Autosalvataggio. A ogni modifica del progetto lo persiste in IndexedDB, cosi'
+  // Autosalvataggio. A ogni modifica del progetto lo persiste in IndexedDB, così
   // un reload in background (tab scartato dalla memoria) non perde nulla. La prima
-  // scrittura include l'audio ed e' immediata; le successive salvano solo il record
+  // scrittura include l'audio ed è immediata; le successive salvano solo il record
   // (con debounce) per non riscrivere il blob audio a ogni marker.
   useEffect(() => {
     // Un salvataggio rimasto in attesa per un altro progetto, o per uno appena chiuso, parte
@@ -128,10 +129,15 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
       )
     }
     if (!project) return
+    // Un progetto importato senza audio aspetta il file prima di essere salvato, così il record
+    // non si separa dall'audio già salvato con lo stesso id.
+    if (!audioBlob) return
     const id = project.id
     const snapshot = project
-    const needAudio = !audioPersistedRef.current.has(id) && !!audioBlob
+    const needAudio = audioPersistedRef.current.get(id) !== audioBlob
     const delay = needAudio ? 0 : 1000
+    // Una scrittura immediata con l'audio rende superato lo snapshot in attesa dello stesso progetto.
+    if (needAudio && salvataggioInAttesaRef.current?.id === id) salvataggioInAttesaRef.current = null
     if (!needAudio) salvataggioInAttesaRef.current = { id, snapshot }
     const timer = setTimeout(() => {
       if (salvataggioInAttesaRef.current?.snapshot === snapshot) salvataggioInAttesaRef.current = null
@@ -144,7 +150,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
               snapshot.audio.filename,
               audioBlob.type || 'application/octet-stream',
             )
-            audioPersistedRef.current.add(id)
+            audioPersistedRef.current.set(id, audioBlob)
           } else {
             await saveProjectRecord(snapshot)
           }
@@ -211,8 +217,8 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
       console.warn('No audio blob for project', existing.id)
       return
     }
-    // L'audio di questo progetto e' gia' su disco: l'autosalvataggio non deve riscriverlo.
-    audioPersistedRef.current.add(existing.id)
+    // L'audio di questo progetto è già su disco, quindi l'autosalvataggio lo lascia com'è.
+    audioPersistedRef.current.set(existing.id, audio.blob)
     const url = URL.createObjectURL(audio.blob)
     setAudioBlob(audio.blob)
     setAudioUrl(url)
@@ -511,7 +517,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
   const saveProject = useCallback(async () => {
     if (!project) return
     await persistProject(project, audioBlob ?? undefined, project.audio.filename, audioBlob?.type ?? 'application/octet-stream')
-    if (audioBlob) audioPersistedRef.current.add(project.id)
+    if (audioBlob) audioPersistedRef.current.set(project.id, audioBlob)
     rememberLastProject(project.id)
   }, [project, audioBlob])
 
