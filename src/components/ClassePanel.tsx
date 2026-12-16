@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { Radio, X } from 'lucide-react'
 import { useProject } from '../hooks/useProject'
 import { useClasse } from '../hooks/useClasse'
-import { isShareable } from '../lib/classeDiff'
+import { condivisibili } from '../lib/classeDiff'
 
 interface Props {
   open: boolean
@@ -47,7 +47,7 @@ function ClasseDialog({ onClose }: { onClose: () => void }) {
     }
   }
   // Solo le annotazioni che possono diventare righe della classe; le altre restano nel progetto.
-  const esistenti = project?.annotations.filter(isShareable).length ?? 0
+  const esistenti = condivisibili(project?.annotations ?? []).length
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm grid place-items-center p-4" onClick={chiudiFinestra}>
@@ -221,7 +221,7 @@ function ClasseDialog({ onClose }: { onClose: () => void }) {
             </>
           )}
 
-          {classe.status === 'closed' && <p className="text-sm text-slate-300">{t('classe.closed')}</p>}
+          {classe.status === 'closed' && classe.error !== 'accessLost' && <p className="text-sm text-slate-300">{t('classe.closed')}</p>}
         </div>
 
         <footer className="flex items-center justify-end gap-2 px-5 py-4 border-t border-slate-800">
