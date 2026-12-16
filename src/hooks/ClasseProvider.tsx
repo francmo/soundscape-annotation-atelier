@@ -45,6 +45,9 @@ const ATTESA_CANALE_MS = 10000
 /** Pausa prima di ritentare un invio fallito, che raddoppia a ogni fallimento fino al massimo. */
 const RIPROVA_INVIO_MS = 4000
 const RIPROVA_INVIO_MAX_MS = 60000
+/** Attesa prima di ripetere un riallineamento fallito, che raddoppia fino al massimo. */
+const RIPROVA_RIALLINEA_MS = 2000
+const RIPROVA_RIALLINEA_MAX_MS = 30000
 
 function errorKeyOf(err: unknown): ClasseErrorKey {
   const msg = err instanceof Error ? err.message : typeof err === 'object' && err && 'message' in err ? String((err as { message: unknown }).message) : String(err)
@@ -57,6 +60,7 @@ function errorKeyOf(err: unknown): ClasseErrorKey {
 
 const conMembro = (cur: Member[], m: Member) =>
   [...cur.filter((x) => x.userId !== m.userId), m].sort((a, b) => a.joinedAt.localeCompare(b.joinedAt))
+const senzaMembro = (cur: Member[], userId: string) => cur.filter((x) => x.userId !== userId)
 
 export function ClasseProvider({ children }: { children: ReactNode }) {
   const { project } = useProject()
@@ -72,9 +76,16 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
   const [classProjectId, setClassProjectId] = useState<string | null>(null)
   /** Il canale Realtime è caduto dopo l'ingresso e aspetta di ricollegarsi. */
   const [offline, setOffline] = useState(false)
+  /** Partecipanti visti in questa sessione di classe, compresi quelli usciti, così colori e
+   * soprannomi delle loro annotazioni restano quelli di prima. */
+  const [visti, setVisti] = useState<Record<string, Member>>({})
 
   const clientRef = useRef<SupabaseClient | null>(null)
   const channelRef = useRef<RealtimeChannel | null>(null)
+  /** Il canale della sessione in corso è confermato (SUBSCRIBED) in questo momento. */
+  const canaleSuRef = useRef(false)
+  /** Numero dell'ultimo riallineamento avviato; uno più vecchio si ferma al controllo seguente. */
+  const riallineaSeqRef = useRef(0)
   const genRef = useRef(0)
   const syncedRef = useRef<SyncedState>({})
   /** Generazione dell'invio in corso, 0 se nessuno. */
@@ -114,10 +125,24 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
     if (ch && clientRef.current) void clientRef.current.removeChannel(ch)
   }, [])
 
+  const ricordaMembri = useCallback((lista: Member[]) => {
+    setVisti((cur) => {
+      let next = cur
+      for (const m of lista) {
+        const c = cur[m.userId]
+        if (c && c.nickname === m.nickname && c.joinedAt === m.joinedAt) continue
+        if (next === cur) next = { ...cur }
+        next[m.userId] = m
+      }
+      return next
+    })
+  }, [])
+
   const reset = useCallback(
     (next: ClasseStatus) => {
       genRef.current += 1
       stopChannel()
+      canaleSuRef.current = false
       cancellaRitentativo()
       retryDelayRef.current = RIPROVA_INVIO_MS
       syncedRef.current = {}
@@ -130,6 +155,7 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
         setInfo(null)
         setRole(null)
         setMembers([])
+        setVisti({})
         setClassProjectId(null)
       }
     },
@@ -215,24 +241,38 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
   }, [shareable, project?.annotations, runSync])
 
   /** Rilettura dello stato dopo una nuova conferma del canale. Gli eventi persi durante la
-   * caduta tornano dalla lettura, e le versioni decidono fra lettura ed eventi. */
+   * caduta tornano dalla lettura, e le versioni decidono fra lettura ed eventi. Una lettura
+   * fallita si ripete con attesa crescente finché riesce, finché cambia la generazione o
+   * finché una conferma più recente del canale avvia un altro riallineamento. */
   const riallinea = useCallback(
     async (client: SupabaseClient, classId: string, userId: string, gen: number) => {
-      try {
-        const state = await fetchClassState(client, classId)
-        if (genRef.current !== gen) return
-        if (state.info.closedAt) {
-          reset('closed')
+      const seq = ++riallineaSeqRef.current
+      const attuale = () => genRef.current === gen && riallineaSeqRef.current === seq
+      let attesa = RIPROVA_RIALLINEA_MS
+      for (;;) {
+        try {
+          const state = await fetchClassState(client, classId)
+          if (!attuale()) return
+          if (state.info.closedAt) {
+            reset('closed')
+            return
+          }
+          setMembers(state.members)
+          ricordaMembri(state.members)
+          setRemoteMap((cur) => state.rows.reduce((acc, r) => applyRemoteRow(acc, r, userId), cur))
+          // L'avviso si spegne solo col canale confermato, che può essere ricaduto nel frattempo.
+          if (canaleSuRef.current) setOffline(false)
           return
+        } catch (err) {
+          if (!attuale()) return
+          console.error('[classe] resync failed', err)
         }
-        setMembers(state.members)
-        setRemoteMap((cur) => state.rows.reduce((acc, r) => applyRemoteRow(acc, r, userId), cur))
-        setOffline(false)
-      } catch (err) {
-        if (genRef.current === gen) console.error('[classe] resync failed', err)
+        await new Promise((resolve) => window.setTimeout(resolve, attesa))
+        if (!attuale()) return
+        attesa = Math.min(RIPROVA_RIALLINEA_MAX_MS, attesa * 2)
       }
     },
-    [reset],
+    [reset, ricordaMembri],
   )
 
   const start = useCallback(
@@ -242,10 +282,11 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
       genRef.current += 1
       const gen = genRef.current
       stopChannel()
+      canaleSuRef.current = false
       let pronto = false
       let chiusaDurantePartenza = false
       const annotazioniInAttesa: AnnotationRow[] = []
-      const membriInAttesa: Member[] = []
+      const membriInAttesa: Array<{ m: Member; removed: boolean }> = []
       let segnaIscritto: () => void = () => {}
       const iscritto = new Promise<boolean>((resolve) => {
         segnaIscritto = () => resolve(true)
@@ -257,10 +298,14 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
           if (!pronto) annotazioniInAttesa.push(row)
           else setRemoteMap((cur) => applyRemoteRow(cur, row, userId))
         },
-        onMember: (m) => {
+        onMember: (m, removed) => {
           if (genRef.current !== gen) return
-          if (!pronto) membriInAttesa.push(m)
-          else setMembers((cur) => conMembro(cur, m))
+          if (!pronto) membriInAttesa.push({ m, removed })
+          else if (removed) setMembers((cur) => senzaMembro(cur, m.userId))
+          else {
+            setMembers((cur) => conMembro(cur, m))
+            ricordaMembri([m])
+          }
         },
         onClassClosed: () => {
           if (genRef.current !== gen) return
@@ -270,10 +315,12 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
         onStatus: (s) => {
           if (genRef.current !== gen) return
           if (s === 'SUBSCRIBED') {
+            canaleSuRef.current = true
             if (!pronto) segnaIscritto()
             else void riallinea(client, classId, userId, gen)
-          } else if (pronto && (s === 'CHANNEL_ERROR' || s === 'TIMED_OUT' || s === 'CLOSED')) {
-            setOffline(true)
+          } else if (s === 'CHANNEL_ERROR' || s === 'TIMED_OUT' || s === 'CLOSED') {
+            canaleSuRef.current = false
+            if (pronto) setOffline(true)
           }
         },
       })
@@ -293,11 +340,12 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
       let altri = others
       for (const r of annotazioniInAttesa) altri = applyRemoteRow(altri, r, userId)
       let roster = state.members
-      for (const m of membriInAttesa) roster = conMembro(roster, m)
+      for (const { m, removed } of membriInAttesa) roster = removed ? senzaMembro(roster, m.userId) : conMembro(roster, m)
       pronto = true
       syncedRef.current = synced
       setInfo(state.info)
       setMembers(roster)
+      ricordaMembri(roster)
       setRemoteMap(altri)
       setMe({ userId, nickname })
       // Il ruolo viene dalla proprietà della classe, così il docente che rientra col codice
@@ -307,7 +355,7 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
       setOffline(false)
       setStatus('active')
     },
-    [reset, riallinea, stopChannel],
+    [reset, riallinea, stopChannel, ricordaMembri],
   )
 
   const create = useCallback(
@@ -392,12 +440,17 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
     [stopChannel, cancellaRitentativo],
   )
 
-  const memberOrder = useMemo(() => members.map((m) => m.userId), [members])
-  const colorOf = useCallback((userId: string) => colorForMember(userId, memberOrder), [memberOrder])
-  const nicknameOf = useCallback(
-    (userId: string) => members.find((m) => m.userId === userId)?.nickname ?? '?',
-    [members],
+  // Colori e soprannomi vengono dai partecipanti visti nella sessione, nell'ordine d'ingresso,
+  // così l'uscita di qualcuno lascia invariati i colori degli altri.
+  const memberOrder = useMemo(
+    () =>
+      Object.values(visti)
+        .sort((a, b) => a.joinedAt.localeCompare(b.joinedAt))
+        .map((m) => m.userId),
+    [visti],
   )
+  const colorOf = useCallback((userId: string) => colorForMember(userId, memberOrder), [memberOrder])
+  const nicknameOf = useCallback((userId: string) => visti[userId]?.nickname ?? '?', [visti])
   const remote = useMemo(
     () => (shareable ? Object.values(remoteMap).filter((r) => !r.deleted) : []),
     [remoteMap, shareable],
