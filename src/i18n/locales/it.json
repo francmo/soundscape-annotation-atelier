@@ -224,7 +224,7 @@
     "join": "Entra",
     "joinHint": "Apri prima lo stesso file audio del docente. All'ingresso l'Atelier confronta le impronte dei due file.",
     "connecting": "Collegamento...",
-    "privacy": "L'audio resta sul tuo dispositivo. Supabase conserva titolo e codice della classe (il titolo proposto viene dal progetto o dal nome del file e si può cambiare), impronta del file, identificativi anonimi, soprannomi, annotazioni con le note e date. Alla chiusura le annotazioni condivise si cancellano subito e il resto con la pulizia quotidiana dopo un giorno; una classe lasciata aperta si cancella dopo 30 giorni. Un identificativo anonimo si cancella con la pulizia quotidiana quando ha più di 30 giorni e nessuna classe o annotazione.",
+    "privacy": "L'audio resta sul tuo dispositivo. Supabase conserva titolo e codice della classe (il titolo proposto viene dal progetto o dal nome del file e si può cambiare), impronta del file, identificativi anonimi, soprannomi, annotazioni con le note e date. Alla chiusura le annotazioni condivise si cancellano subito e il resto con la pulizia quotidiana dopo un giorno; una classe lasciata aperta si cancella dopo 30 giorni. Un identificativo anonimo si cancella con la pulizia quotidiana quando ha più di 30 giorni e nessuna classe o annotazione. Nel browser restano la sessione anonima, finché non cancelli i dati del sito, e per ogni classe le versioni delle annotazioni inviate, tolte alla chiusura o dopo 31 giorni.",
     "shareExisting_one": "Entrando condividi anche l'annotazione già presente in questo progetto, con la sua nota.",
     "shareExisting_other": "Entrando condividi anche le {{count}} annotazioni già presenti in questo progetto, note comprese.",
     "projectChanged": "Hai aperto un altro progetto, quindi la condivisione è ferma. Torna al progetto della classe per riprenderla, oppure esci dalla classe.",
@@ -249,7 +249,7 @@
     "closed": "La classe è stata chiusa. Le annotazioni condivise sono state cancellate, le tue restano nel progetto.",
     "errors": {
       "notFound": "Codice non trovato, oppure la classe è già chiusa.",
-      "accessLost": "Questo dispositivo non può più scrivere nella classe (iscrizione tolta o classe chiusa). Le tue annotazioni restano nel progetto; per condividerle di nuovo esci ed entra col codice.",
+      "accessLost": "Questo dispositivo non può più scrivere nella classe (iscrizione tolta o classe chiusa). Le tue annotazioni restano nel progetto; per condividerle di nuovo premi «Nuova classe» ed entra col codice.",
       "audioMismatch": "Il file audio aperto è diverso da quello della classe. Apri lo stesso file del docente e riprova.",
       "noAudioHash": "Manca l'impronta dell'audio del progetto. Ricarica il file audio e riprova.",
       "auth": "L'accesso anonimo non è riuscito. Riprova tra poco.",

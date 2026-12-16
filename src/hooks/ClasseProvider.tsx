@@ -29,7 +29,11 @@ import {
   applyPlan,
   applyRemoteRow,
   colorForMember,
-  isShareable,
+  condivisibili,
+  leggiRegistro,
+  registraInvii,
+  registraRimozioni,
+  registroVuoto,
   normalizeCode,
   normalizeNickname,
   planSync,
@@ -38,6 +42,7 @@ import {
   summarizeTerms,
   termineCondiviso,
   type AnnotationRow,
+  type RegistroInviati,
   type RemoteAnnotation,
   type SyncedState,
 } from '../lib/classeDiff'
@@ -76,41 +81,55 @@ function erroreDefinitivo(err: unknown): ClasseErrorKey | null {
   return null
 }
 
-/** Versioni confermate dal server, salvate per classe e utente, così il rientro distingue una
- * modifica locale da una copia rimasta indietro. Un archivio che non risponde vale vuoto. */
-const chiaveInviati = (classId: string, userId: string) => `sa-atelier-classe-inviati:${classId}:${userId}`
-function leggiInviati(classId: string, userId: string): Record<string, string> {
+/** Registro di questo dispositivo per classe e utente (vedi RegistroInviati), nel localStorage.
+ * Un archivio che non risponde vale registro vuoto e il rientro decide col contenuto. */
+const PREFISSO_REGISTRO = 'sa-atelier-classe-inviati:'
+const chiaveRegistro = (classId: string, userId: string) => `${PREFISSO_REGISTRO}${classId}:${userId}`
+function caricaRegistro(classId: string, userId: string): RegistroInviati {
   try {
-    const v: unknown = JSON.parse(localStorage.getItem(chiaveInviati(classId, userId)) ?? '{}')
-    return v && typeof v === 'object' ? (v as Record<string, string>) : {}
+    return leggiRegistro(JSON.parse(localStorage.getItem(chiaveRegistro(classId, userId)) ?? 'null'))
   } catch {
-    return {}
+    return registroVuoto()
   }
 }
-function salvaInviati(classId: string, userId: string, synced: SyncedState) {
+function scriviRegistro(classId: string, userId: string, r: RegistroInviati) {
   try {
-    const confermati = Object.fromEntries(Object.entries(synced).filter(([, v]) => v))
-    localStorage.setItem(chiaveInviati(classId, userId), JSON.stringify(confermati))
+    localStorage.setItem(chiaveRegistro(classId, userId), JSON.stringify(r))
   } catch {
     // archivio pieno o negato, il rientro deciderà col contenuto
   }
 }
-function dimenticaInviati(classId: string, userId: string) {
+function dimenticaRegistro(classId: string, userId: string) {
   try {
-    localStorage.removeItem(chiaveInviati(classId, userId))
+    localStorage.removeItem(chiaveRegistro(classId, userId))
   } catch {
     // archivio negato
+  }
+}
+/** Registri fermi da più di 31 giorni, quando la pulizia del server ha già tolto la classe. */
+function pulisciRegistri(adesso: number) {
+  try {
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const k = localStorage.key(i)
+      if (!k || !k.startsWith(PREFISSO_REGISTRO)) continue
+      const r = leggiRegistro(JSON.parse(localStorage.getItem(k) ?? 'null'))
+      if (adesso - Date.parse(r.salvatoIl) > 31 * 86_400_000) localStorage.removeItem(k)
+    }
+  } catch {
+    // archivio negato o voce illeggibile, resta com'è
   }
 }
 
 /** Attesa che finisce prima se il segnale annulla il lavoro. */
 const pausa = (ms: number, segnale: AbortSignal) =>
   new Promise<void>((resolve) => {
-    const t = window.setTimeout(resolve, ms)
-    segnale.addEventListener('abort', () => {
+    const fine = () => {
       window.clearTimeout(t)
+      segnale.removeEventListener('abort', fine)
       resolve()
-    }, { once: true })
+    }
+    const t = window.setTimeout(fine, ms)
+    segnale.addEventListener('abort', fine, { once: true })
   })
 
 type EventoMembro = { m: Member; removed: boolean }
@@ -138,6 +157,8 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
   const [visti, setVisti] = useState<Record<string, Member>>({})
 
   const clientRef = useRef<SupabaseClient | null>(null)
+  /** Falso dopo lo smontaggio; create e join si fermano alla prima attesa che finisce dopo. */
+  const montatoRef = useRef(true)
   const channelRef = useRef<RealtimeChannel | null>(null)
   /** Il canale della sessione in corso è confermato (SUBSCRIBED) in questo momento. */
   const canaleSuRef = useRef(false)
@@ -160,6 +181,10 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
   const invioTimerRef = useRef<number | null>(null)
   /** Rimozione del canale precedente, che un nuovo ingresso aspetta prima di riaprire lo stesso argomento. */
   const rimozioneRef = useRef<Promise<unknown> | null>(null)
+  /** Registro di questo dispositivo per la classe in corso, aggiornato dagli esiti del server. */
+  const registroRef = useRef<RegistroInviati>(registroVuoto())
+  /** Annullamento della prima lettura dell'ingresso in corso. */
+  const ingressoAbortRef = useRef<AbortController | null>(null)
   /** Annullamento del riallineamento in corso. */
   const riallineaAbortRef = useRef<AbortController | null>(null)
   /** Eventi arrivati durante la lettura del riallineamento in corso, riapplicati sopra la lettura. */
@@ -196,6 +221,8 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const fermaRiallineamento = useCallback(() => {
+    ingressoAbortRef.current?.abort()
+    ingressoAbortRef.current = null
     riallineaAbortRef.current?.abort()
     riallineaAbortRef.current = null
     codaRiallineaRef.current = null
@@ -205,10 +232,11 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
     setVisti((cur) => {
       let next = cur
       for (const m of lista) {
-        const c = cur[m.userId]
+        const c = next[m.userId]
         if (c && c.nickname === m.nickname) continue
         if (next === cur) next = { ...cur }
-        // Il primo ingresso visto fissa l'ordine e quindi il colore, anche dopo un'uscita e un rientro.
+        // Il primo ingresso visto fissa l'ordine e quindi il colore, anche dopo un'uscita e un
+        // rientro; vale l'ultimo soprannome della lista.
         next[m.userId] = c ? { ...c, nickname: m.nickname } : m
       }
       return next
@@ -286,7 +314,8 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
           await pushAnnotations(client, classe.id, userId, plan.upserts)
           if (genRef.current !== gen) return
           syncedRef.current = applyPlan(syncedRef.current, { upserts: plan.upserts, deletes: [] })
-          salvaInviati(classe.id, userId, syncedRef.current)
+          registroRef.current = registraInvii(registroRef.current, plan.upserts, new Date().toISOString())
+          scriviRegistro(classe.id, userId, registroRef.current)
         }
         // Dopo l'attesa la condivisione può essersi fermata (altro progetto, audio da caricare).
         if (!shareableRef.current) break
@@ -294,7 +323,8 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
           await markDeleted(client, classe.id, userId, plan.deletes)
           if (genRef.current !== gen) return
           syncedRef.current = applyPlan(syncedRef.current, { upserts: [], deletes: plan.deletes })
-          salvaInviati(classe.id, userId, syncedRef.current)
+          registroRef.current = registraRimozioni(registroRef.current, plan.deletes, new Date().toISOString())
+          scriviRegistro(classe.id, userId, registroRef.current)
         }
       } while (pendingRef.current === gen)
       if (genRef.current !== gen) return
@@ -304,11 +334,13 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
     } catch (err) {
       if (genRef.current !== gen) return
       console.error('[classe] sync failed', err)
-      // Classe chiusa o tolta, iscrizione tolta: un nuovo tentativo darebbe lo stesso esito,
+      // Con la classe chiusa o l'iscrizione tolta un nuovo tentativo darebbe lo stesso esito,
       // quindi il ritentativo si ferma e resta l'avviso.
       const definitivo = erroreDefinitivo(err)
       if (definitivo) {
-        cancellaRitentativo()
+        // Stato terminale, con canale e attività fermi e le regioni degli altri tolte dalla vista;
+        // «Nuova classe» riporta allo stato iniziale anche con l'iscrizione già tolta.
+        reset('closed')
         setError(definitivo)
         return
       }
@@ -317,7 +349,7 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
     } finally {
       if (syncingRef.current === gen) syncingRef.current = 0
     }
-  }, [info, me, cancellaRitentativo, pianificaRitentativo])
+  }, [info, me, reset, cancellaRitentativo, pianificaRitentativo])
 
   useEffect(() => {
     runSyncRef.current = runSync
@@ -355,12 +387,17 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
       for (;;) {
         const coda = { seq, annotazioni: [] as AnnotationRow[], membri: [] as EventoMembro[] }
         codaRiallineaRef.current = coda
+        // Ogni tentativo ha il suo annullamento, così le letture sorelle di un tentativo fallito
+        // si fermano prima del successivo.
+        const tentativo = new AbortController()
+        const inoltra = () => tentativo.abort()
+        controllo.signal.addEventListener('abort', inoltra, { once: true })
         try {
-          const state = await fetchClassState(client, classId, controllo.signal)
+          const state = await fetchClassState(client, classId, tentativo.signal)
           if (!attuale()) return
           codaRiallineaRef.current = null
           if (state.info.closedAt) {
-            dimenticaInviati(classId, userId)
+            dimenticaRegistro(classId, userId)
             reset('closed')
             return
           }
@@ -376,15 +413,18 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
           if (canaleSuRef.current) setOffline(false)
           return
         } catch (err) {
+          tentativo.abort()
           if (!attuale()) return
           codaRiallineaRef.current = null
           console.error('[classe] resync failed', err)
           const definitivo = erroreDefinitivo(err)
           if (definitivo) {
+            reset('closed')
             setError(definitivo)
             return
           }
         }
+        controllo.signal.removeEventListener('abort', inoltra)
         await pausa(attesa, controllo.signal)
         if (!attuale()) return
         attesa = Math.min(RIPROVA_RIALLINEA_MAX_MS, attesa * 2)
@@ -406,6 +446,10 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
       // stesso argomento realtime-js restituirebbe ancora aperto.
       await rimozioneRef.current
       if (genRef.current !== gen) return
+      const argomento = `realtime:classe-${classId}`
+      for (const vecchio of client.getChannels().filter((c) => c.topic === argomento)) await client.removeChannel(vecchio)
+      if (genRef.current !== gen) return
+      if (client.getChannels().some((c) => c.topic === argomento)) throw new Error('realtime channel still open')
       let pronto = false
       let chiusaDurantePartenza = false
       // Conferma ricevuta, e caduta o nuova conferma durante la prima lettura dello stato.
@@ -420,8 +464,11 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
       }
       let segnaIscritto: () => void = () => {}
       const iscritto = new Promise<boolean>((resolve) => {
-        segnaIscritto = () => resolve(true)
-        window.setTimeout(() => resolve(false), ATTESA_CANALE_MS)
+        const scadenza = window.setTimeout(() => resolve(false), ATTESA_CANALE_MS)
+        segnaIscritto = () => {
+          window.clearTimeout(scadenza)
+          resolve(true)
+        }
       })
       channelRef.current = subscribeClass(client, classId, {
         onAnnotation: (row) => {
@@ -448,7 +495,7 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
         },
         onClassClosed: () => {
           if (genRef.current !== gen) return
-          dimenticaInviati(classId, userId)
+          dimenticaRegistro(classId, userId)
           if (!pronto) chiusaDurantePartenza = true
           else reset('closed')
         },
@@ -476,15 +523,23 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
         throw new Error('realtime channel not subscribed')
       }
       controllaProgetto()
-      const state = await fetchClassState(client, classId)
+      ingressoAbortRef.current?.abort()
+      const lettura = new AbortController()
+      ingressoAbortRef.current = lettura
+      const state = await fetchClassState(client, classId, lettura.signal)
       if (genRef.current !== gen) return
       controllaProgetto()
       if (state.info.closedAt || chiusaDurantePartenza) {
-        dimenticaInviati(classId, userId)
+        dimenticaRegistro(classId, userId)
         reset('closed')
         return
       }
-      const { synced, others } = reconcileOnJoin(annotationsRef.current, state.rows, userId, leggiInviati(classId, userId))
+      pulisciRegistri(Date.now())
+      const registro = caricaRegistro(classId, userId)
+      const { synced, others } = reconcileOnJoin(annotationsRef.current, state.rows, userId, registro, projectId)
+      // Con un altro progetto il registro riparte, così le righe del progetto precedente restano
+      // nella classe senza diventare cancellazioni.
+      registroRef.current = registro.progetto === projectId ? registro : registroVuoto(projectId)
       let altri = others
       for (const r of annotazioniInAttesa) altri = applyRemoteRow(altri, r, userId)
       let roster = state.members
@@ -501,7 +556,8 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
       // ritrova il pulsante di chiusura.
       setRole(state.info.owner === userId ? 'teacher' : 'student')
       setClassProjectId(projectId)
-      setOffline(!canaleSuRef.current)
+      // Con una caduta durante la prima lettura l'avviso resta acceso finché un riallineamento riesce.
+      setOffline(!canaleSuRef.current || cadutoInAvvio)
       setStatus('active')
       // Un canale caduto durante la prima lettura può aver perso eventi. Se è di nuovo su si
       // rilegge subito, altrimenti rilegge la prossima conferma.
@@ -520,12 +576,19 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
       let creata: { client: SupabaseClient; id: string } | null = null
       try {
         const client = await getClient()
+        if (!montatoRef.current) return
         clientRef.current = client
         const userId = await ensureUser(client)
+        if (!montatoRef.current) return
         const { id } = await createClass(client, title.trim().slice(0, 120) || 'Classe', audioSha, nick)
         creata = { client, id }
+        if (!montatoRef.current) throw new Error('provider unmounted')
         await start(client, id, userId, nick, projectId)
       } catch (err) {
+        if (!montatoRef.current) {
+          if (creata) void closeClass(creata.client, creata.id).catch(() => undefined)
+          return
+        }
         console.error('[classe] create failed', err)
         reset('idle')
         setError(errorKeyOf(err))
@@ -547,11 +610,15 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
       setStatus('connecting')
       try {
         const client = await getClient()
+        if (!montatoRef.current) return
         clientRef.current = client
         const userId = await ensureUser(client)
+        if (!montatoRef.current) return
         const { id } = await joinClass(client, c, nick, audioSha)
+        if (!montatoRef.current) return
         await start(client, id, userId, nick, projectId)
       } catch (err) {
+        if (!montatoRef.current) return
         console.error('[classe] join failed', err)
         reset('idle')
         setError(errorKeyOf(err))
@@ -563,10 +630,12 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
   const close = useCallback(async () => {
     const client = clientRef.current
     if (!client || !info) return
+    const gen = genRef.current
     try {
       await closeClass(client, info.id)
-      if (me) dimenticaInviati(info.id, me.userId)
-      reset('closed')
+      if (me) dimenticaRegistro(info.id, me.userId)
+      // Una chiusura già vista come evento ha già fatto avanzare la sessione.
+      if (genRef.current === gen) reset('closed')
     } catch (err) {
       console.error('[classe] close failed', err)
       setError(errorKeyOf(err))
@@ -575,9 +644,11 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
 
   const leave = useCallback(async () => {
     const client = clientRef.current
+    const gen = genRef.current
     if (client && info && me && status === 'active') {
       try {
         await leaveClass(client, info.id, me.userId)
+        if (genRef.current !== gen) return
       } catch (err) {
         // L'iscrizione può essere ancora valida sul server, quindi la classe resta aperta qui e
         // l'uscita si può ritentare.
@@ -591,16 +662,17 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
 
   // Allo smontaggio la generazione avanza, così invii e letture ancora in corso si fermano al
   // primo controllo invece di programmare altri tentativi.
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    montatoRef.current = true
+    return () => {
+      montatoRef.current = false
       genRef.current += 1
       stopChannel()
       fermaRiallineamento()
       cancellaRitentativo()
       if (invioTimerRef.current !== null) window.clearTimeout(invioTimerRef.current)
-    },
-    [stopChannel, cancellaRitentativo, fermaRiallineamento],
-  )
+    }
+  }, [stopChannel, cancellaRitentativo, fermaRiallineamento])
 
   // Colori e soprannomi vengono dai partecipanti visti nella sessione, nell'ordine d'ingresso,
   // così l'uscita di qualcuno lascia invariati i colori degli altri.
@@ -620,7 +692,7 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
   const summary = useMemo(() => {
     if (!shareable || !me) return []
     // Le proprie con termine ed etichetta come arrivano agli altri, così il riepilogo le conta insieme.
-    const own = (project?.annotations ?? []).filter(isShareable).map((a) => ({ ...a, ...termineCondiviso(a), author: me.userId }))
+    const own = condivisibili(project?.annotations ?? []).map((a) => ({ ...a, ...termineCondiviso(a), author: me.userId }))
     return summarizeTerms([...remote, ...own])
   }, [shareable, remote, me, project?.annotations])
 
