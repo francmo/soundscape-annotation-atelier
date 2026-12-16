@@ -141,12 +141,27 @@ export function applyRemoteRow(
   return { ...current, [row.id]: row.deleted_at ? { ...fromRow(row), deleted: true } : fromRow(row) }
 }
 
+/** Vero quando la riga sul server porta già la versione locale, con tempi uguali a meno di
+ * un milionesimo di secondo e campi di testo identici. */
+function sameContent(r: AnnotationRow, atteso: Omit<AnnotationRow, 'author' | 'updated_at' | 'deleted_at'>): boolean {
+  return (
+    Math.abs(r.start_sec - atteso.start_sec) < 1e-6 &&
+    Math.abs(r.end_sec - atteso.end_sec) < 1e-6 &&
+    r.taxonomy === atteso.taxonomy &&
+    r.term_id === atteso.term_id &&
+    r.term_label === atteso.term_label &&
+    r.note === atteso.note &&
+    r.color === atteso.color
+  )
+}
+
 /** Stato di partenza quando si entra in una classe, dalle righe lette sul server. Una propria
- * riga si riconosce dall'id derivato. Se l'annotazione locale corrispondente c'è, vale già
- * inviata nella versione locale e parte solo alla modifica successiva; una propria riga senza
- * annotazione locale resta nella classe, fuori dallo stato inviato, così il rientro con un
- * progetto diverso lascia intatte le annotazioni condivise prima. Le righe degli altri
- * formano la mappa remota. */
+ * riga si riconosce dall'id derivato. Se l'annotazione locale corrispondente ha lo stesso
+ * contenuto della riga, vale già inviata e parte solo alla modifica successiva; se è cambiata
+ * (per esempio offline, prima di una ricarica) resta fuori dallo stato inviato e si ripropone.
+ * Una propria riga senza annotazione locale resta nella classe, fuori dallo stato inviato,
+ * così il rientro con un progetto diverso lascia intatte le annotazioni condivise prima. Le
+ * righe degli altri formano la mappa remota. */
 export function reconcileOnJoin(
   local: Annotation[],
   rows: AnnotationRow[],
@@ -158,7 +173,7 @@ export function reconcileOnJoin(
   for (const r of rows) {
     if (r.author === myUserId) {
       const mine = localByServerId.get(r.id)
-      if (mine && !r.deleted_at) synced[mine.id] = mine.updatedAt
+      if (mine && !r.deleted_at && sameContent(r, toRow(mine, r.class_id, myUserId))) synced[mine.id] = mine.updatedAt
     } else {
       others = applyRemoteRow(others, r, myUserId)
     }

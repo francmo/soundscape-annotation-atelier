@@ -223,6 +223,16 @@ describe('reconcileOnJoin', () => {
     expect(planSync([ann('a', 't1')], synced).upserts.map((a) => a.id)).toEqual(['a'])
   })
 
+  it('ripropone una propria annotazione cambiata in locale dopo l\'ultimo invio', () => {
+    const spostata = ann('a', 't2', { startSec: 1.5 })
+    const conNota = ann('b', 't2', { note: 'scritta offline' })
+    const uguale = ann('c', 't1')
+    const righe = [row(serverIdOf('io', 'a'), 'io'), row(serverIdOf('io', 'b'), 'io'), row(serverIdOf('io', 'c'), 'io')]
+    const { synced } = reconcileOnJoin([spostata, conNota, uguale], righe, 'io')
+    expect(synced).toEqual({ c: 't1' })
+    expect(planSync([spostata, conNota, uguale], synced).upserts.map((x) => x.id)).toEqual(['a', 'b'])
+  })
+
   it('porta le rimozioni degli altri come segnaposto', () => {
     const righe = [row('b', 'altro', { deleted_at: '2026-12-13T11:00:00Z', updated_at: '2026-12-13T11:00:00Z' })]
     const { others } = reconcileOnJoin([], righe, 'io')

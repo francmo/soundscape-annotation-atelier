@@ -119,21 +119,45 @@ export async function leaveClass(client: SupabaseClient, classId: string, userId
   if (count !== 1) throw new Error('membership not removed')
 }
 
+/** Righe per pagina nella lettura delle annotazioni. */
+const PAGINA = 1000
+
+/** Tutte le annotazioni della classe, a pagine ordinate per id. Il conteggio della prima
+ * pagina dice quando fermarsi, così la lettura regge anche un massimo di righe dell'API più
+ * basso della pagina; senza conteggio si va avanti fino alla pagina vuota. */
+async function leggiAnnotazioni(client: SupabaseClient, classId: string): Promise<AnnotationRow[]> {
+  const righe: AnnotationRow[] = []
+  let totale: number | null = null
+  let ultimo: string | null = null
+  for (;;) {
+    let q = client
+      .from('annotations')
+      .select('*', ultimo === null ? { count: 'exact' } : {})
+      .eq('class_id', classId)
+    if (ultimo !== null) q = q.gt('id', ultimo)
+    const { data, error, count } = await q.order('id').limit(PAGINA)
+    if (error) throw error
+    if (ultimo === null) totale = count ?? null
+    const pagina = (data ?? []) as AnnotationRow[]
+    righe.push(...pagina)
+    if (pagina.length === 0 || (totale !== null && righe.length >= totale)) return righe
+    ultimo = pagina[pagina.length - 1].id
+  }
+}
+
 /** Stato della classe, cioè dati, partecipanti e annotazioni, comprese le rimosse, che
- * diventano segnaposto con la loro versione. Ogni lettura arriva fino al massimo di righe
- * dell'API (1.000 sui progetti Supabase), il limite dichiarato per una classe. */
+ * diventano segnaposto con la loro versione. */
 export async function fetchClassState(
   client: SupabaseClient,
   classId: string,
 ): Promise<{ info: ClassInfo; members: Member[]; rows: AnnotationRow[] }> {
-  const [k, m, a] = await Promise.all([
+  const [k, m, rows] = await Promise.all([
     client.from('classes').select('id, code, title, audio_sha256, owner, closed_at').eq('id', classId).single(),
     client.from('members').select('user_id, nickname, joined_at').eq('class_id', classId).order('joined_at'),
-    client.from('annotations').select('*').eq('class_id', classId),
+    leggiAnnotazioni(client, classId),
   ])
   if (k.error) throw k.error
   if (m.error) throw m.error
-  if (a.error) throw a.error
   return {
     info: {
       id: k.data.id,
@@ -144,7 +168,7 @@ export async function fetchClassState(
       closedAt: k.data.closed_at,
     },
     members: (m.data ?? []).map((x) => ({ userId: x.user_id, nickname: x.nickname, joinedAt: x.joined_at })),
-    rows: (a.data ?? []) as AnnotationRow[],
+    rows,
   }
 }
 
