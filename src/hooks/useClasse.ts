@@ -36,6 +36,10 @@ export interface ClasseContextValue {
   error: ClasseErrorKey | null
   /** Durante la classe è aperto un altro progetto, e la condivisione è ferma. */
   projectChanged: boolean
+  /** Con lo stesso progetto aperto, la condivisione aspetta l'audio della classe. */
+  sharePaused: boolean
+  /** Motivo di una chiusura per errore definitivo (accesso perso, classe tolta). */
+  terminale: ClasseErrorKey | null
   /** Il canale Realtime è caduto e aspetta di ricollegarsi. */
   offline: boolean
   create: (title: string, nickname: string) => Promise<void>
