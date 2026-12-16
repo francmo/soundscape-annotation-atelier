@@ -9,6 +9,8 @@ import {
   registraInvii,
   registraRimozioni,
   registroVuoto,
+  applicaRegistro,
+  segnaRimozioniLocali,
   segnaInCorso,
   testoPerTabella,
   type RegistroInviati,
@@ -121,7 +123,7 @@ describe('toRow', () => {
     const r = toRow(ann('a', T, { termLabel: '  ', termId: 'k'.repeat(130) }), 'c1', 'io')
     expect(r.id).toBe(serverIdOf('io', 'a'))
     expect(r.term_id).toHaveLength(120)
-    expect(r.term_label).toBe('k'.repeat(130))
+    expect(r.term_label).toBe('k'.repeat(120))
   })
 })
 
@@ -284,7 +286,10 @@ describe('dati importati e stato inviato', () => {
   })
 
   it('normalizza termine ed etichetta come la tabella', () => {
-    expect(termineCondiviso({ termId: 'k'.repeat(130), termLabel: ' ' })).toEqual({ termId: 'k'.repeat(120), termLabel: 'k'.repeat(130) })
+    expect(termineCondiviso({ termId: 'k'.repeat(130), termLabel: ' ' })).toEqual({ termId: 'k'.repeat(120), termLabel: 'k'.repeat(120) })
+    expect(termineCondiviso({ termId: 'keynote', termLabel: '\u0000' })).toEqual({ termId: 'keynote', termLabel: 'keynote' })
+    expect(isShareable(ann('a', T1, { termId: '\u0000' }))).toBe(false)
+    expect(isShareable(ann('a', T1, { taxonomy: '\u0000' as Annotation['taxonomy'] }))).toBe(false)
   })
 })
 
@@ -319,9 +324,18 @@ describe('reconcileOnJoin con il registro del dispositivo', () => {
     expect(reconcileOnJoin([ann('a', T1)], righe, 'io', registroVuoto('p1'), 'p1').synced).toEqual({ a: '' })
   })
 
-  it('cancella una riga confermata da questo progetto e tolta in locale prima della ricarica', () => {
-    const { synced } = reconcileOnJoin([], righe, 'io', reg({ versioni: { a: T2 } }), 'p1')
+  it('cancella una riga con la rimozione locale registrata da questo progetto, anche tolta offline', () => {
+    const { synced } = reconcileOnJoin([], righe, 'io', reg({ rimozioniLocali: { a: T2 } }), 'p1')
     expect(planSync([], synced).deletes).toEqual(['a'])
+  })
+
+  it('lascia nella classe una riga confermata assente da una copia salvata prima dell\'invio', () => {
+    expect(reconcileOnJoin([], righe, 'io', reg({ versioni: { a: T2 } }), 'p1').synced).toEqual({})
+  })
+
+  it('tiene ferma una copia locale cancellata anche quando la pulizia ha tolto il segnaposto', () => {
+    const { synced } = reconcileOnJoin([ann('a', T1)], [], 'io', reg({ rimosse: { a: T2 } }), 'p1')
+    expect(planSync([ann('a', T1)], synced)).toEqual({ upserts: [], deletes: [] })
   })
 
   it('con un altro progetto lascia la riga nella classe', () => {
@@ -367,5 +381,25 @@ describe('registro del dispositivo', () => {
     expect(testoPerTabella('ab\u0000c', 10)).toBe('abc')
     expect(testoPerTabella('😀😀😀', 2)).toBe('😀😀')
     expect(isShareable(null as unknown as Annotation)).toBe(false)
+  })
+})
+
+describe('registro dopo il ritorno a una copia del progetto', () => {
+  const r = { ...registroVuoto('p1'), versioni: { b: T3 } as Record<string, string>, rimosse: { a: T2 } as Record<string, string> }
+  it('tiene ferme le copie più vecchie di cancellazioni e versioni confermate, e invia le più recenti', () => {
+    const local = [ann('a', T1), ann('b', T2), ann('c', T3)]
+    const synced = applicaRegistro(local, {}, r)
+    expect(planSync(local, synced).upserts.map((x) => x.id)).toEqual(['c'])
+    const dopo = applicaRegistro([ann('a', T2_NUOVO)], {}, r)
+    expect(planSync([ann('a', T2_NUOVO)], dopo).upserts.map((x) => x.id)).toEqual(['a'])
+  })
+
+  it('registra le rimozioni locali e le toglie alla conferma', () => {
+    let reg = segnaRimozioniLocali(registroVuoto('p1'), ['a'], T1)
+    expect({ ...reg.rimozioniLocali }).toEqual({ a: T1 })
+    expect(segnaRimozioniLocali(reg, ['a'], T2)).toBe(reg)
+    reg = registraRimozioni(reg, ['a'], T2)
+    expect({ ...reg.rimozioniLocali }).toEqual({})
+    expect({ ...reg.rimosse }).toEqual({ a: T2 })
   })
 })
