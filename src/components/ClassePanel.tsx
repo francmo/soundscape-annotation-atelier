@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { Radio, X } from 'lucide-react'
 import { useProject } from '../hooks/useProject'
 import { useClasse } from '../hooks/useClasse'
+import { isShareable } from '../lib/classeDiff'
 
 interface Props {
   open: boolean
@@ -45,7 +46,8 @@ function ClasseDialog({ onClose }: { onClose: () => void }) {
       setInCorso(false)
     }
   }
-  const esistenti = project?.annotations.length ?? 0
+  // Solo le annotazioni che possono diventare righe della classe; le altre restano nel progetto.
+  const esistenti = project?.annotations.filter(isShareable).length ?? 0
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm grid place-items-center p-4" onClick={chiudiFinestra}>
