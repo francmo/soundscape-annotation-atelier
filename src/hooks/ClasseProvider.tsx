@@ -40,8 +40,10 @@ import {
   type SyncedState,
 } from '../lib/classeDiff'
 
-/** Attesa massima della conferma del canale Realtime all'ingresso. */
-const ATTESA_CANALE_MS = 10000
+/** Attesa massima della conferma del canale Realtime all'ingresso. Il canale aspetta che il
+ * server attivi gli eventi del database (fino a 15 secondi, più il margine della libreria),
+ * quindi l'attesa qui resta più lunga di quella della libreria. */
+const ATTESA_CANALE_MS = 30000
 /** Pausa prima di ritentare un invio fallito, che raddoppia a ogni fallimento fino al massimo. */
 const RIPROVA_INVIO_MS = 4000
 const RIPROVA_INVIO_MAX_MS = 60000

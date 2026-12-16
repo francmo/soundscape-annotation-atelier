@@ -220,10 +220,12 @@ export interface ClassHandlers {
  * ascoltano solo INSERT e UPDATE, perché Realtime consegna i DELETE senza controllo RLS; le
  * cancellazioni viaggiano come UPDATE di deleted_at e la chiusura come UPDATE di closed_at.
  * L'uscita di un partecipante arriva come DELETE su members con la sola chiave primaria, che
- * contiene classe e utente. */
+ * contiene classe e utente. Con postgres_changes_options.wait la conferma SUBSCRIBED arriva
+ * solo quando il server ha attivato gli eventi del database, così fra la conferma e la prima
+ * lettura dello stato nessun evento va perso. */
 export function subscribeClass(client: SupabaseClient, classId: string, h: ClassHandlers): RealtimeChannel {
   return client
-    .channel(`classe-${classId}`)
+    .channel(`classe-${classId}`, { config: { postgres_changes_options: { wait: true } } })
     .on(
       'postgres_changes',
       { event: 'INSERT', schema: 'public', table: 'annotations', filter: `class_id=eq.${classId}` },
