@@ -34,7 +34,9 @@ import {
   normalizeNickname,
   planSync,
   reconcileOnJoin,
+  segnaInCorso,
   summarizeTerms,
+  termineCondiviso,
   type AnnotationRow,
   type RemoteAnnotation,
   type SyncedState,
@@ -60,12 +62,65 @@ function errorKeyOf(err: unknown): ClasseErrorKey {
   return 'generic'
 }
 
+/** Codice d'errore di PostgREST o di Postgres, vuoto se manca. */
+function codiceDi(err: unknown): string {
+  return typeof err === 'object' && err !== null && 'code' in err ? String((err as { code: unknown }).code ?? '') : ''
+}
+
+/** Errori che un nuovo tentativo lascia uguali, cioè classe chiusa o tolta (P0002, PGRST116 di
+ * una lettura che non trova la classe) e permesso negato dalle regole (42501, iscrizione tolta). */
+function erroreDefinitivo(err: unknown): ClasseErrorKey | null {
+  const codice = codiceDi(err)
+  if (codice === 'P0002' || errorKeyOf(err) === 'notFound') return 'notFound'
+  if (codice === '42501' || codice === 'PGRST116') return 'accessLost'
+  return null
+}
+
+/** Versioni confermate dal server, salvate per classe e utente, così il rientro distingue una
+ * modifica locale da una copia rimasta indietro. Un archivio che non risponde vale vuoto. */
+const chiaveInviati = (classId: string, userId: string) => `sa-atelier-classe-inviati:${classId}:${userId}`
+function leggiInviati(classId: string, userId: string): Record<string, string> {
+  try {
+    const v: unknown = JSON.parse(localStorage.getItem(chiaveInviati(classId, userId)) ?? '{}')
+    return v && typeof v === 'object' ? (v as Record<string, string>) : {}
+  } catch {
+    return {}
+  }
+}
+function salvaInviati(classId: string, userId: string, synced: SyncedState) {
+  try {
+    const confermati = Object.fromEntries(Object.entries(synced).filter(([, v]) => v))
+    localStorage.setItem(chiaveInviati(classId, userId), JSON.stringify(confermati))
+  } catch {
+    // archivio pieno o negato, il rientro deciderà col contenuto
+  }
+}
+function dimenticaInviati(classId: string, userId: string) {
+  try {
+    localStorage.removeItem(chiaveInviati(classId, userId))
+  } catch {
+    // archivio negato
+  }
+}
+
+/** Attesa che finisce prima se il segnale annulla il lavoro. */
+const pausa = (ms: number, segnale: AbortSignal) =>
+  new Promise<void>((resolve) => {
+    const t = window.setTimeout(resolve, ms)
+    segnale.addEventListener('abort', () => {
+      window.clearTimeout(t)
+      resolve()
+    }, { once: true })
+  })
+
+type EventoMembro = { m: Member; removed: boolean }
+
 const conMembro = (cur: Member[], m: Member) =>
   [...cur.filter((x) => x.userId !== m.userId), m].sort((a, b) => a.joinedAt.localeCompare(b.joinedAt))
 const senzaMembro = (cur: Member[], userId: string) => cur.filter((x) => x.userId !== userId)
 
 export function ClasseProvider({ children }: { children: ReactNode }) {
-  const { project } = useProject()
+  const { project, audioUrl } = useProject()
   const available = classeConfigured()
   const [status, setStatus] = useState<ClasseStatus>('idle')
   const [role, setRole] = useState<'teacher' | 'student' | null>(null)
@@ -99,6 +154,16 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
   const retryDelayRef = useRef(RIPROVA_INVIO_MS)
   const annotationsRef = useRef(project?.annotations ?? [])
   const shareableRef = useRef(false)
+  /** Progetto aperto adesso, letto da create e join dopo ogni attesa. */
+  const progettoApertoRef = useRef<string | null>(null)
+  /** Timer del breve ritardo che raggruppa gli invii. */
+  const invioTimerRef = useRef<number | null>(null)
+  /** Rimozione del canale precedente, che un nuovo ingresso aspetta prima di riaprire lo stesso argomento. */
+  const rimozioneRef = useRef<Promise<unknown> | null>(null)
+  /** Annullamento del riallineamento in corso. */
+  const riallineaAbortRef = useRef<AbortController | null>(null)
+  /** Eventi arrivati durante la lettura del riallineamento in corso, riapplicati sopra la lettura. */
+  const codaRiallineaRef = useRef<{ seq: number; annotazioni: AnnotationRow[]; membri: EventoMembro[] } | null>(null)
 
   const audioSha = project?.audio.sha256 ?? null
   const projectId = project?.id ?? null
@@ -106,13 +171,16 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
   // Un altro progetto aperto durante la classe ferma la condivisione (invii, regioni degli
   // altri e riepilogo), che riprende col ritorno al progetto della classe.
   const projectChanged = status === 'active' && classProjectId !== null && projectId !== classProjectId
-  const shareable = status === 'active' && sameAudio && !projectChanged
+  // L'audio deve essere caricato, perché un progetto appena importato porta un'impronta
+  // dichiarata e non ancora ricalcolata sul file.
+  const shareable = status === 'active' && sameAudio && !projectChanged && Boolean(audioUrl)
 
   // Invii e ritentativi leggono questi due riferimenti quando partono. Dopo l'ingresso le
   // annotazioni da inviare vengono solo dal progetto della classe; prima seguono il progetto
   // aperto, che è quello con cui si entra.
   useEffect(() => {
     shareableRef.current = shareable
+    progettoApertoRef.current = projectId
     if (classProjectId === null || projectId === classProjectId) annotationsRef.current = project?.annotations ?? []
   }, [shareable, project?.annotations, projectId, classProjectId])
 
@@ -124,7 +192,13 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
   const stopChannel = useCallback(() => {
     const ch = channelRef.current
     channelRef.current = null
-    if (ch && clientRef.current) void clientRef.current.removeChannel(ch)
+    if (ch && clientRef.current) rimozioneRef.current = clientRef.current.removeChannel(ch).catch(() => undefined)
+  }, [])
+
+  const fermaRiallineamento = useCallback(() => {
+    riallineaAbortRef.current?.abort()
+    riallineaAbortRef.current = null
+    codaRiallineaRef.current = null
   }, [])
 
   const ricordaMembri = useCallback((lista: Member[]) => {
@@ -132,9 +206,10 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
       let next = cur
       for (const m of lista) {
         const c = cur[m.userId]
-        if (c && c.nickname === m.nickname && c.joinedAt === m.joinedAt) continue
+        if (c && c.nickname === m.nickname) continue
         if (next === cur) next = { ...cur }
-        next[m.userId] = m
+        // Il primo ingresso visto fissa l'ordine e quindi il colore, anche dopo un'uscita e un rientro.
+        next[m.userId] = c ? { ...c, nickname: m.nickname } : m
       }
       return next
     })
@@ -144,7 +219,11 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
     (next: ClasseStatus) => {
       genRef.current += 1
       stopChannel()
+      fermaRiallineamento()
       canaleSuRef.current = false
+      shareableRef.current = false
+      if (invioTimerRef.current !== null) window.clearTimeout(invioTimerRef.current)
+      invioTimerRef.current = null
       cancellaRitentativo()
       retryDelayRef.current = RIPROVA_INVIO_MS
       syncedRef.current = {}
@@ -161,7 +240,7 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
         setClassProjectId(null)
       }
     },
-    [stopChannel, cancellaRitentativo],
+    [stopChannel, cancellaRitentativo, fermaRiallineamento],
   )
 
   const runSyncRef = useRef<() => Promise<void>>(async () => {})
@@ -201,14 +280,21 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
         if (!shareableRef.current) break
         const plan = planSync(annotationsRef.current, syncedRef.current)
         if (plan.upserts.length) {
+          // Prima dell'invio le righe nuove valgono forse presenti, così una risposta persa
+          // dopo un inserimento riuscito lascia comunque partire la rimozione successiva.
+          syncedRef.current = segnaInCorso(syncedRef.current, plan.upserts)
           await pushAnnotations(client, classe.id, userId, plan.upserts)
           if (genRef.current !== gen) return
           syncedRef.current = applyPlan(syncedRef.current, { upserts: plan.upserts, deletes: [] })
+          salvaInviati(classe.id, userId, syncedRef.current)
         }
+        // Dopo l'attesa la condivisione può essersi fermata (altro progetto, audio da caricare).
+        if (!shareableRef.current) break
         if (plan.deletes.length) {
           await markDeleted(client, classe.id, userId, plan.deletes)
           if (genRef.current !== gen) return
           syncedRef.current = applyPlan(syncedRef.current, { upserts: [], deletes: plan.deletes })
+          salvaInviati(classe.id, userId, syncedRef.current)
         }
       } while (pendingRef.current === gen)
       if (genRef.current !== gen) return
@@ -218,10 +304,12 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
     } catch (err) {
       if (genRef.current !== gen) return
       console.error('[classe] sync failed', err)
-      // Classe chiusa o tolta, quindi il ritentativo si ferma e resta l'avviso.
-      if (errorKeyOf(err) === 'notFound') {
+      // Classe chiusa o tolta, iscrizione tolta: un nuovo tentativo darebbe lo stesso esito,
+      // quindi il ritentativo si ferma e resta l'avviso.
+      const definitivo = erroreDefinitivo(err)
+      if (definitivo) {
         cancellaRitentativo()
-        setError('notFound')
+        setError(definitivo)
         return
       }
       setError('sync')
@@ -238,38 +326,66 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
   // Invio delle annotazioni proprie, con un breve ritardo per raggruppare i trascinamenti.
   useEffect(() => {
     if (!shareable) return
-    const t = window.setTimeout(() => void runSync(), 350)
-    return () => window.clearTimeout(t)
+    const gen = genRef.current
+    const t = window.setTimeout(() => {
+      invioTimerRef.current = null
+      if (genRef.current === gen) void runSync()
+    }, 350)
+    invioTimerRef.current = t
+    return () => {
+      window.clearTimeout(t)
+      if (invioTimerRef.current === t) invioTimerRef.current = null
+    }
   }, [shareable, project?.annotations, runSync])
 
-  /** Rilettura dello stato dopo una nuova conferma del canale. Gli eventi persi durante la
-   * caduta tornano dalla lettura, e le versioni decidono fra lettura ed eventi. Una lettura
-   * fallita si ripete con attesa crescente finché riesce, finché cambia la generazione o
-   * finché una conferma più recente del canale avvia un altro riallineamento. */
+  /** Rilettura dello stato dopo una nuova conferma del canale. Partecipanti e annotazioni
+   * degli altri si ricostruiscono dalla lettura, così spariscono anche le righe tolte dalla
+   * pulizia durante la caduta, e gli eventi arrivati durante la lettura si riapplicano sopra,
+   * nell'ordine d'arrivo. Una lettura fallita si ripete con attesa crescente finché riesce,
+   * finché un errore definitivo la ferma, finché cambia la generazione o finché una conferma
+   * più recente del canale avvia un altro riallineamento, che annulla questo. */
   const riallinea = useCallback(
     async (client: SupabaseClient, classId: string, userId: string, gen: number) => {
+      riallineaAbortRef.current?.abort()
+      const controllo = new AbortController()
+      riallineaAbortRef.current = controllo
       const seq = ++riallineaSeqRef.current
-      const attuale = () => genRef.current === gen && riallineaSeqRef.current === seq
+      const attuale = () => genRef.current === gen && riallineaSeqRef.current === seq && !controllo.signal.aborted
       let attesa = RIPROVA_RIALLINEA_MS
       for (;;) {
+        const coda = { seq, annotazioni: [] as AnnotationRow[], membri: [] as EventoMembro[] }
+        codaRiallineaRef.current = coda
         try {
-          const state = await fetchClassState(client, classId)
+          const state = await fetchClassState(client, classId, controllo.signal)
           if (!attuale()) return
+          codaRiallineaRef.current = null
           if (state.info.closedAt) {
+            dimenticaInviati(classId, userId)
             reset('closed')
             return
           }
-          setMembers(state.members)
-          ricordaMembri(state.members)
-          setRemoteMap((cur) => state.rows.reduce((acc, r) => applyRemoteRow(acc, r, userId), cur))
+          let roster = state.members
+          for (const { m, removed } of coda.membri) roster = removed ? senzaMembro(roster, m.userId) : conMembro(roster, m)
+          setMembers(roster)
+          ricordaMembri([...state.members, ...coda.membri.filter((e) => !e.removed).map((e) => e.m)])
+          let mappa: Record<string, RemoteAnnotation> = {}
+          for (const r of state.rows) mappa = applyRemoteRow(mappa, r, userId)
+          for (const r of coda.annotazioni) mappa = applyRemoteRow(mappa, r, userId)
+          setRemoteMap(mappa)
           // L'avviso si spegne solo col canale confermato, che può essere ricaduto nel frattempo.
           if (canaleSuRef.current) setOffline(false)
           return
         } catch (err) {
           if (!attuale()) return
+          codaRiallineaRef.current = null
           console.error('[classe] resync failed', err)
+          const definitivo = erroreDefinitivo(err)
+          if (definitivo) {
+            setError(definitivo)
+            return
+          }
         }
-        await new Promise((resolve) => window.setTimeout(resolve, attesa))
+        await pausa(attesa, controllo.signal)
         if (!attuale()) return
         attesa = Math.min(RIPROVA_RIALLINEA_MAX_MS, attesa * 2)
       }
@@ -284,11 +400,24 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
       genRef.current += 1
       const gen = genRef.current
       stopChannel()
+      fermaRiallineamento()
       canaleSuRef.current = false
+      // Un rientro nella stessa classe aspetta la chiusura del canale precedente, che con lo
+      // stesso argomento realtime-js restituirebbe ancora aperto.
+      await rimozioneRef.current
+      if (genRef.current !== gen) return
       let pronto = false
       let chiusaDurantePartenza = false
+      // Conferma ricevuta, e caduta o nuova conferma durante la prima lettura dello stato.
+      let confermatoUnaVolta = false
+      let cadutoInAvvio = false
       const annotazioniInAttesa: AnnotationRow[] = []
-      const membriInAttesa: Array<{ m: Member; removed: boolean }> = []
+      const membriInAttesa: EventoMembro[] = []
+      // Il progetto aperto deve restare quello con cui si entra, perché lettura e riconciliazione
+      // lavorano sulle sue annotazioni.
+      const controllaProgetto = () => {
+        if (progettoApertoRef.current !== projectId) throw new Error('project changed during join')
+      }
       let segnaIscritto: () => void = () => {}
       const iscritto = new Promise<boolean>((resolve) => {
         segnaIscritto = () => resolve(true)
@@ -297,13 +426,21 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
       channelRef.current = subscribeClass(client, classId, {
         onAnnotation: (row) => {
           if (genRef.current !== gen) return
-          if (!pronto) annotazioniInAttesa.push(row)
-          else setRemoteMap((cur) => applyRemoteRow(cur, row, userId))
+          if (!pronto) {
+            annotazioniInAttesa.push(row)
+            return
+          }
+          codaRiallineaRef.current?.annotazioni.push(row)
+          setRemoteMap((cur) => applyRemoteRow(cur, row, userId))
         },
         onMember: (m, removed) => {
           if (genRef.current !== gen) return
-          if (!pronto) membriInAttesa.push({ m, removed })
-          else if (removed) setMembers((cur) => senzaMembro(cur, m.userId))
+          if (!pronto) {
+            membriInAttesa.push({ m, removed })
+            return
+          }
+          codaRiallineaRef.current?.membri.push({ m, removed })
+          if (removed) setMembers((cur) => senzaMembro(cur, m.userId))
           else {
             setMembers((cur) => conMembro(cur, m))
             ricordaMembri([m])
@@ -311,6 +448,7 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
         },
         onClassClosed: () => {
           if (genRef.current !== gen) return
+          dimenticaInviati(classId, userId)
           if (!pronto) chiusaDurantePartenza = true
           else reset('closed')
         },
@@ -318,11 +456,16 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
           if (genRef.current !== gen) return
           if (s === 'SUBSCRIBED') {
             canaleSuRef.current = true
-            if (!pronto) segnaIscritto()
-            else void riallinea(client, classId, userId, gen)
+            if (pronto) void riallinea(client, classId, userId, gen)
+            else if (confermatoUnaVolta) cadutoInAvvio = true
+            else {
+              confermatoUnaVolta = true
+              segnaIscritto()
+            }
           } else if (s === 'CHANNEL_ERROR' || s === 'TIMED_OUT' || s === 'CLOSED') {
             canaleSuRef.current = false
             if (pronto) setOffline(true)
+            else if (confermatoUnaVolta) cadutoInAvvio = true
           }
         },
       })
@@ -332,13 +475,16 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
         stopChannel()
         throw new Error('realtime channel not subscribed')
       }
+      controllaProgetto()
       const state = await fetchClassState(client, classId)
       if (genRef.current !== gen) return
+      controllaProgetto()
       if (state.info.closedAt || chiusaDurantePartenza) {
+        dimenticaInviati(classId, userId)
         reset('closed')
         return
       }
-      const { synced, others } = reconcileOnJoin(annotationsRef.current, state.rows, userId)
+      const { synced, others } = reconcileOnJoin(annotationsRef.current, state.rows, userId, leggiInviati(classId, userId))
       let altri = others
       for (const r of annotazioniInAttesa) altri = applyRemoteRow(altri, r, userId)
       let roster = state.members
@@ -347,17 +493,21 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
       syncedRef.current = synced
       setInfo(state.info)
       setMembers(roster)
-      ricordaMembri(roster)
+      // Anche chi è entrato e uscito durante la lettura tiene il soprannome sulle sue annotazioni.
+      ricordaMembri([...state.members, ...membriInAttesa.filter((e) => !e.removed).map((e) => e.m)])
       setRemoteMap(altri)
       setMe({ userId, nickname })
       // Il ruolo viene dalla proprietà della classe, così il docente che rientra col codice
       // ritrova il pulsante di chiusura.
       setRole(state.info.owner === userId ? 'teacher' : 'student')
       setClassProjectId(projectId)
-      setOffline(false)
+      setOffline(!canaleSuRef.current)
       setStatus('active')
+      // Un canale caduto durante la prima lettura può aver perso eventi. Se è di nuovo su si
+      // rilegge subito, altrimenti rilegge la prossima conferma.
+      if (cadutoInAvvio && canaleSuRef.current) void riallinea(client, classId, userId, gen)
     },
-    [reset, riallinea, stopChannel, ricordaMembri],
+    [reset, riallinea, stopChannel, ricordaMembri, fermaRiallineamento],
   )
 
   const create = useCallback(
@@ -367,16 +517,20 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
       if (!nick) return setError('invalidNickname')
       if (!audioSha) return setError('noAudioHash')
       setStatus('connecting')
+      let creata: { client: SupabaseClient; id: string } | null = null
       try {
         const client = await getClient()
         clientRef.current = client
         const userId = await ensureUser(client)
         const { id } = await createClass(client, title.trim().slice(0, 120) || 'Classe', audioSha, nick)
+        creata = { client, id }
         await start(client, id, userId, nick, projectId)
       } catch (err) {
         console.error('[classe] create failed', err)
         reset('idle')
         setError(errorKeyOf(err))
+        // La classe appena creata, rimasta senza docente collegato e col codice mai mostrato, si chiude.
+        if (creata) void closeClass(creata.client, creata.id).catch((e: unknown) => console.error('[classe] close after failed start', e))
       }
     },
     [audioSha, projectId, reset, start],
@@ -411,12 +565,13 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
     if (!client || !info) return
     try {
       await closeClass(client, info.id)
+      if (me) dimenticaInviati(info.id, me.userId)
       reset('closed')
     } catch (err) {
       console.error('[classe] close failed', err)
       setError(errorKeyOf(err))
     }
-  }, [info, reset])
+  }, [info, me, reset])
 
   const leave = useCallback(async () => {
     const client = clientRef.current
@@ -434,12 +589,17 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
     reset('idle')
   }, [info, me, status, reset])
 
+  // Allo smontaggio la generazione avanza, così invii e letture ancora in corso si fermano al
+  // primo controllo invece di programmare altri tentativi.
   useEffect(
     () => () => {
+      genRef.current += 1
       stopChannel()
+      fermaRiallineamento()
       cancellaRitentativo()
+      if (invioTimerRef.current !== null) window.clearTimeout(invioTimerRef.current)
     },
-    [stopChannel, cancellaRitentativo],
+    [stopChannel, cancellaRitentativo, fermaRiallineamento],
   )
 
   // Colori e soprannomi vengono dai partecipanti visti nella sessione, nell'ordine d'ingresso,
@@ -459,7 +619,8 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
   )
   const summary = useMemo(() => {
     if (!shareable || !me) return []
-    const own = (project?.annotations ?? []).filter(isShareable).map((a) => ({ ...a, author: me.userId }))
+    // Le proprie con termine ed etichetta come arrivano agli altri, così il riepilogo le conta insieme.
+    const own = (project?.annotations ?? []).filter(isShareable).map((a) => ({ ...a, ...termineCondiviso(a), author: me.userId }))
     return summarizeTerms([...remote, ...own])
   }, [shareable, remote, me, project?.annotations])
 

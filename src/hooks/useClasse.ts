@@ -16,6 +16,7 @@ export type ClasseErrorKey =
   | 'realtime'
   | 'sync'
   | 'leave'
+  | 'accessLost'
   | 'generic'
 
 export interface ClasseContextValue {
