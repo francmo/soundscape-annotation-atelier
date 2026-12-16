@@ -116,7 +116,8 @@ export async function leaveClass(client: SupabaseClient, classId: string, userId
     .eq('class_id', classId)
     .eq('user_id', userId)
   if (error) throw error
-  if (count !== 1) throw new Error('membership not removed')
+  // Zero righe vuol dire iscrizione già tolta, quindi l'uscita vale come fatta.
+  if (count !== 0 && count !== 1) throw new Error('membership not removed')
 }
 
 /** Righe per pagina nelle letture della classe. */
@@ -144,10 +145,15 @@ async function leggiTutto(
     if (segnale) richiesta = richiesta.abortSignal(segnale)
     const { data, error } = await richiesta
     if (error) throw error
-    const pagina = (data ?? []) as unknown as Record<string, unknown>[]
+    // Solo un elenco vale come pagina, e la pagina vuota chiude la lettura; un cursore che non
+    // avanza ferma la lettura invece di ripeterla.
+    if (!Array.isArray(data)) throw new Error('lettura senza elenco di righe')
+    const pagina = data as unknown as Record<string, unknown>[]
     if (pagina.length === 0) return righe
+    const prossimo = pagina[pagina.length - 1][chiave]
+    if (typeof prossimo !== 'string' || (ultimo !== null && prossimo <= ultimo)) throw new Error('cursore della lettura non valido')
     righe.push(...pagina)
-    ultimo = String(pagina[pagina.length - 1][chiave])
+    ultimo = prossimo
   }
 }
 
@@ -208,16 +214,25 @@ export async function markDeleted(
   localIds: string[],
 ): Promise<void> {
   if (localIds.length === 0) return
-  const { error } = await client
+  const { data, error } = await client
     .from('annotations')
     .update({ deleted_at: new Date().toISOString(), note: '' })
     .eq('class_id', classId)
     .eq('author', userId)
+    .is('deleted_at', null)
     .in(
       'id',
       localIds.map((id) => serverIdOf(userId, id)),
     )
+    .select('id')
   if (error) throw error
+  // Meno righe del previsto vuol dire righe assenti o già cancellate, purché la classe sia
+  // ancora visibile; senza la classe le regole hanno nascosto le righe, e l'accesso è perso.
+  if ((data ?? []).length < localIds.length) {
+    const k = await client.from('classes').select('id').eq('id', classId).maybeSingle()
+    if (k.error) throw k.error
+    if (!k.data) throw Object.assign(new Error('class not visible'), { code: 'PGRST116' })
+  }
 }
 
 export interface ClassHandlers {
