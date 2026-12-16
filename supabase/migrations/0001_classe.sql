@@ -26,9 +26,10 @@ create table public.members (
   primary key (class_id, user_id)
 );
 
--- L'id è quello dell'annotazione nell'Atelier (uuid v4) e la chiave è la coppia
--- (classe, id), così le modifiche locali aggiornano la stessa riga e la stessa annotazione
--- può stare in due classi senza passare dall'una all'altra. La cancellazione è logica (deleted_at), così viaggia come
+-- L'id è derivato nel client con uuid v5 da autore e id locale dell'annotazione (serverIdOf in
+-- src/lib/classeDiff.ts), così due autori con lo stesso id locale scrivono su righe distinte;
+-- la chiave è la coppia (classe, id), così le modifiche locali aggiornano la stessa riga e la
+-- stessa annotazione può stare in due classi senza passare dall'una all'altra. La cancellazione è logica (deleted_at), così viaggia come
 -- UPDATE e passa dal filtro per classe e dalle politiche RLS di chi ascolta. Un evento
 -- DELETE filtrato su class_id arriva solo con replica identity full, e Realtime non
 -- applica le politiche RLS agli eventi DELETE (documentazione di Postgres Changes).
