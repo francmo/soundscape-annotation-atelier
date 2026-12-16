@@ -35,8 +35,16 @@ export function parseProjectJson(text: string): AnnotationProject {
   }
 
   const project = payload as unknown as AnnotationProject
+  // Annotazioni e sezioni come elenchi di oggetti; gli elementi di altra forma restano fuori,
+  // così il resto dell'app lavora sempre su oggetti.
+  const annotazioni = (payload as { annotations: unknown }).annotations
+  if (!Array.isArray(annotazioni)) {
+    throw new ImportSchemaError('annotations is not a list', typeof annotazioni)
+  }
+  project.annotations = annotazioni.filter(isRecord) as unknown as AnnotationProject['annotations']
+  const sezioni = (payload as { structure?: unknown }).structure
+  project.structure = (Array.isArray(sezioni) ? sezioni.filter(isRecord) : []) as unknown as AnnotationProject['structure']
   // Normalizza campi opzionali
-  if (!project.structure) project.structure = []
   if (!project.metadata) {
     project.metadata = { language: 'it', startedAt: new Date().toISOString() }
   }

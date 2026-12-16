@@ -102,7 +102,9 @@ export default function AudioWorkbench() {
         // ha aggiornato latestApplyRef, quindi questo disegno parte dai dati correnti.
         redrawTimerRef.current = window.setTimeout(() => {
           redrawTimerRef.current = null
-          latestApplyRef.current?.()
+          // Un nuovo gesto cominciato nel frattempo rimanda di nuovo il disegno al suo rilascio.
+          if (interactingRef.current) redrawPendingRef.current = true
+          else latestApplyRef.current?.()
         }, 0)
       }
       const data = (region as Region & { data?: { kind?: string; annotationId?: string; structureId?: string } }).data

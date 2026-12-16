@@ -110,17 +110,31 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
   // Se l'utente ha gia' caricato/aperto qualcosa, il ripristino non deve sovrascrivere.
   const userActedRef = useRef(false)
 
+  /** Ultima versione del progetto in attesa del salvataggio ritardato. */
+  const salvataggioInAttesaRef = useRef<{ id: string; snapshot: AnnotationProject } | null>(null)
+
   // Autosalvataggio. A ogni modifica del progetto lo persiste in IndexedDB, cosi'
   // un reload in background (tab scartato dalla memoria) non perde nulla. La prima
   // scrittura include l'audio ed e' immediata; le successive salvano solo il record
   // (con debounce) per non riscrivere il blob audio a ogni marker.
   useEffect(() => {
+    // Un salvataggio rimasto in attesa per un altro progetto, o per uno appena chiuso, parte
+    // subito, così cambiare progetto entro il secondo del ritardo conserva l'ultima modifica.
+    const inAttesa = salvataggioInAttesaRef.current
+    if (inAttesa && inAttesa.id !== project?.id) {
+      salvataggioInAttesaRef.current = null
+      void saveProjectRecord(inAttesa.snapshot).catch((err: unknown) =>
+        console.warn('[useProject] salvataggio del progetto precedente fallito', err),
+      )
+    }
     if (!project) return
     const id = project.id
     const snapshot = project
     const needAudio = !audioPersistedRef.current.has(id) && !!audioBlob
     const delay = needAudio ? 0 : 1000
+    if (!needAudio) salvataggioInAttesaRef.current = { id, snapshot }
     const timer = setTimeout(() => {
+      if (salvataggioInAttesaRef.current?.snapshot === snapshot) salvataggioInAttesaRef.current = null
       void (async () => {
         try {
           if (needAudio && audioBlob) {
