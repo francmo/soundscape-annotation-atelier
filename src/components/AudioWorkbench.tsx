@@ -25,9 +25,11 @@ export default function AudioWorkbench() {
   const programmaticRef = useRef(false)
   // Vero mentre l'utente trascina o ridimensiona una regione. Un ridisegno chiesto in quel
   // momento (per esempio da una modifica remota) aspetta la fine del gesto, così la regione
-  // in mano all'utente resta al suo posto.
+  // in mano all'utente resta al suo posto. Al rilascio parte l'ultima versione del disegno,
+  // salvata a ogni esecuzione dell'effetto, quindi coi dati correnti.
   const interactingRef = useRef(false)
-  const deferredDrawRef = useRef<(() => void) | null>(null)
+  const redrawPendingRef = useRef(false)
+  const latestApplyRef = useRef<(() => void) | null>(null)
   const { remote, colorOf, nicknameOf } = useClasse()
   const [isPlaying, setIsPlaying] = useState(false)
   const [currentTime, setCurrentTime] = useState(0)
@@ -93,9 +95,12 @@ export default function AudioWorkbench() {
 
     regions.on('region-updated', (region) => {
       interactingRef.current = false
-      const differito = deferredDrawRef.current
-      deferredDrawRef.current = null
-      if (differito) window.setTimeout(differito, 0)
+      if (redrawPendingRef.current) {
+        redrawPendingRef.current = false
+        // Dopo il rilascio React ha già scritto la posizione nuova e rieseguito l'effetto, che
+        // ha aggiornato latestApplyRef, quindi questo disegno parte dai dati correnti.
+        window.setTimeout(() => latestApplyRef.current?.(), 0)
+      }
       const data = (region as Region & { data?: { kind?: string; annotationId?: string; structureId?: string } }).data
       if (data?.kind === 'selection') {
         setSelection({ startSec: region.start, endSec: region.end })
@@ -185,7 +190,10 @@ export default function AudioWorkbench() {
         }
       })
 
-      // Annotazioni degli altri partecipanti della classe, in sola lettura.
+      // Annotazioni degli altri partecipanti della classe, in sola lettura. La regione lascia
+      // passare il puntatore, così sotto restano raggiungibili le regioni proprie e la
+      // selezione a trascinamento; la nota dell'autore, condivisa con la classe, compare al
+      // passaggio del puntatore sull'etichetta.
       remote.forEach((ann) => {
         const r = regions.addRegion({
           start: ann.startSec,
@@ -195,8 +203,11 @@ export default function AudioWorkbench() {
           resize: false,
           content: `${nicknameOf(ann.author)}: ${ann.termLabel}`,
         })
-        // La nota dell'autore, condivisa con la classe, compare al passaggio del puntatore.
-        if (ann.note) r.element?.setAttribute('title', ann.note)
+        if (r.element) r.element.style.pointerEvents = 'none'
+        if (ann.note && r.content) {
+          r.content.style.pointerEvents = 'auto'
+          r.content.title = ann.note
+        }
         ;(r as Region & { data?: { kind?: string; remoteId?: string } }).data = {
           kind: 'remote',
           remoteId: ann.id,
@@ -204,8 +215,9 @@ export default function AudioWorkbench() {
       })
     }
 
+    latestApplyRef.current = apply
     if (ws.getDuration() > 0) {
-      if (interactingRef.current) deferredDrawRef.current = apply
+      if (interactingRef.current) redrawPendingRef.current = true
       else apply()
       return
     }
