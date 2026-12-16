@@ -42,8 +42,9 @@ import {
 
 /** Attesa massima della conferma del canale Realtime all'ingresso. */
 const ATTESA_CANALE_MS = 10000
-/** Pausa prima di ritentare un invio fallito. */
+/** Pausa prima di ritentare un invio fallito, che raddoppia a ogni fallimento fino al massimo. */
 const RIPROVA_INVIO_MS = 4000
+const RIPROVA_INVIO_MAX_MS = 60000
 
 function errorKeyOf(err: unknown): ClasseErrorKey {
   const msg = err instanceof Error ? err.message : typeof err === 'object' && err && 'message' in err ? String((err as { message: unknown }).message) : String(err)
@@ -80,10 +81,11 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
   const syncingRef = useRef(0)
   /** Generazione che ha chiesto un altro giro d'invio, 0 se nessuna. */
   const pendingRef = useRef(0)
+  /** Unico ritentativo d'invio in programma, con l'attesa del prossimo. */
+  const retryTimerRef = useRef<number | null>(null)
+  const retryDelayRef = useRef(RIPROVA_INVIO_MS)
   const annotationsRef = useRef(project?.annotations ?? [])
-  useEffect(() => {
-    annotationsRef.current = project?.annotations ?? []
-  }, [project?.annotations])
+  const shareableRef = useRef(false)
 
   const audioSha = project?.audio.sha256 ?? null
   const projectId = project?.id ?? null
@@ -92,6 +94,19 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
   // altri e riepilogo), che riprende col ritorno al progetto della classe.
   const projectChanged = status === 'active' && classProjectId !== null && projectId !== classProjectId
   const shareable = status === 'active' && sameAudio && !projectChanged
+
+  // Invii e ritentativi leggono questi due riferimenti quando partono. Dopo l'ingresso le
+  // annotazioni da inviare vengono solo dal progetto della classe; prima seguono il progetto
+  // aperto, che è quello con cui si entra.
+  useEffect(() => {
+    shareableRef.current = shareable
+    if (classProjectId === null || projectId === classProjectId) annotationsRef.current = project?.annotations ?? []
+  }, [shareable, project?.annotations, projectId, classProjectId])
+
+  const cancellaRitentativo = useCallback(() => {
+    if (retryTimerRef.current !== null) window.clearTimeout(retryTimerRef.current)
+    retryTimerRef.current = null
+  }, [])
 
   const stopChannel = useCallback(() => {
     const ch = channelRef.current
@@ -103,6 +118,8 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
     (next: ClasseStatus) => {
       genRef.current += 1
       stopChannel()
+      cancellaRitentativo()
+      retryDelayRef.current = RIPROVA_INVIO_MS
       syncedRef.current = {}
       pendingRef.current = 0
       setRemoteMap({})
@@ -116,10 +133,22 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
         setClassProjectId(null)
       }
     },
-    [stopChannel],
+    [stopChannel, cancellaRitentativo],
   )
 
   const runSyncRef = useRef<() => Promise<void>>(async () => {})
+
+  /** Un solo ritentativo alla volta. Un fallimento con un ritentativo già in programma lascia
+   * quello in programma, e l'attesa raddoppia fino a RIPROVA_INVIO_MAX_MS. */
+  const pianificaRitentativo = useCallback((gen: number) => {
+    if (retryTimerRef.current !== null) return
+    const attesa = retryDelayRef.current
+    retryDelayRef.current = Math.min(RIPROVA_INVIO_MAX_MS, attesa * 2)
+    retryTimerRef.current = window.setTimeout(() => {
+      retryTimerRef.current = null
+      if (genRef.current === gen) void runSyncRef.current()
+    }, attesa)
+  }, [])
 
   const runSync = useCallback(async () => {
     const client = clientRef.current
@@ -127,6 +156,9 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
     const userId = me?.userId
     const gen = genRef.current
     if (!client || !classe || !userId) return
+    // Con un altro progetto aperto, o un audio diverso, l'invio aspetta il ritorno al progetto
+    // della classe, che fa ripartire l'effetto d'invio qui sotto.
+    if (!shareableRef.current) return
     if (syncingRef.current === gen) {
       pendingRef.current = gen
       return
@@ -138,6 +170,7 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
       // confermato, così un errore sul secondo passo lascia valido il primo.
       do {
         pendingRef.current = 0
+        if (!shareableRef.current) break
         const plan = planSync(annotationsRef.current, syncedRef.current)
         if (plan.upserts.length) {
           await pushAnnotations(client, classe.id, userId, plan.upserts)
@@ -150,18 +183,25 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
           syncedRef.current = applyPlan(syncedRef.current, { upserts: [], deletes: plan.deletes })
         }
       } while (pendingRef.current === gen)
+      if (genRef.current !== gen) return
+      retryDelayRef.current = RIPROVA_INVIO_MS
+      cancellaRitentativo()
       setError((cur) => (cur === 'sync' ? null : cur))
     } catch (err) {
       if (genRef.current !== gen) return
       console.error('[classe] sync failed', err)
-      setError(errorKeyOf(err) === 'notFound' ? 'notFound' : 'sync')
-      window.setTimeout(() => {
-        if (genRef.current === gen) void runSyncRef.current()
-      }, RIPROVA_INVIO_MS)
+      // Classe chiusa o tolta, quindi il ritentativo si ferma e resta l'avviso.
+      if (errorKeyOf(err) === 'notFound') {
+        cancellaRitentativo()
+        setError('notFound')
+        return
+      }
+      setError('sync')
+      pianificaRitentativo(gen)
     } finally {
       if (syncingRef.current === gen) syncingRef.current = 0
     }
-  }, [info, me])
+  }, [info, me, cancellaRitentativo, pianificaRitentativo])
 
   useEffect(() => {
     runSyncRef.current = runSync
@@ -344,7 +384,13 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
     reset('idle')
   }, [info, me, status, reset])
 
-  useEffect(() => () => stopChannel(), [stopChannel])
+  useEffect(
+    () => () => {
+      stopChannel()
+      cancellaRitentativo()
+    },
+    [stopChannel, cancellaRitentativo],
+  )
 
   const memberOrder = useMemo(() => members.map((m) => m.userId), [members])
   const colorOf = useCallback((userId: string) => colorForMember(userId, memberOrder), [memberOrder])
