@@ -6,7 +6,7 @@
 // (supabase/migrations/0001_classe.sql). La chiave segreta non entra mai nel client.
 import type { RealtimeChannel, SupabaseClient } from '@supabase/supabase-js'
 import type { Annotation } from '../types/annotation'
-import { toRow, type AnnotationRow } from './classeDiff'
+import { serverIdOf, toRow, type AnnotationRow } from './classeDiff'
 
 const URL = import.meta.env.VITE_SUPABASE_URL as string | undefined
 const KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string | undefined
@@ -148,23 +148,39 @@ export async function fetchClassState(
   }
 }
 
-/** Invia annotazioni nuove o cambiate (upsert sulla coppia classe e id locale). */
-export async function pushAnnotations(client: SupabaseClient, classId: string, items: Annotation[]): Promise<void> {
+/** Invia annotazioni nuove o cambiate, con upsert sulla coppia classe e id derivato da
+ * autore e id locale (serverIdOf), così ogni autore scrive solo sulle proprie righe. */
+export async function pushAnnotations(
+  client: SupabaseClient,
+  classId: string,
+  userId: string,
+  items: Annotation[],
+): Promise<void> {
   if (items.length === 0) return
-  const rows = items.map((a) => ({ ...toRow(a, classId), updated_at: a.updatedAt, deleted_at: null }))
+  const rows = items.map((a) => ({ ...toRow(a, classId, userId), updated_at: a.updatedAt, deleted_at: null }))
   const { error } = await client.from('annotations').upsert(rows, { onConflict: 'class_id,id' })
   if (error) throw error
 }
 
-/** Segna come cancellate le annotazioni tolte in locale (cancellazione logica). La nota si
- * svuota subito; termine e tempi restano come segnaposto per Realtime fino alla pulizia. */
-export async function markDeleted(client: SupabaseClient, classId: string, ids: string[]): Promise<void> {
-  if (ids.length === 0) return
+/** Segna come cancellate le annotazioni tolte in locale (cancellazione logica), a partire
+ * dagli id locali. La nota si svuota subito; termine e tempi restano come segnaposto per
+ * Realtime fino alla pulizia. */
+export async function markDeleted(
+  client: SupabaseClient,
+  classId: string,
+  userId: string,
+  localIds: string[],
+): Promise<void> {
+  if (localIds.length === 0) return
   const { error } = await client
     .from('annotations')
     .update({ deleted_at: new Date().toISOString(), note: '' })
     .eq('class_id', classId)
-    .in('id', ids)
+    .eq('author', userId)
+    .in(
+      'id',
+      localIds.map((id) => serverIdOf(userId, id)),
+    )
   if (error) throw error
 }
 

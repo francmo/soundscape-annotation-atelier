@@ -1,7 +1,34 @@
 // Logica pura della classe d'ascolto condivisa, cioè confronto fra le annotazioni locali e
 // quelle già inviate a Supabase, conversione da e verso le righe della tabella,
 // colori dei partecipanti e riepilogo dei termini. Codice puro, provato con vitest.
+import { v5 as uuidv5 } from 'uuid'
 import type { Annotation, TaxonomyId } from '../types/annotation'
+
+/** Spazio dei nomi fisso degli id lato server (uuid v5). Cambiarlo rende irriconoscibili
+ * come proprie tutte le righe già condivise. */
+const SPAZIO_ID_SERVER = 'ac82be5d-7ec7-44ab-9441-4353ade43bfd'
+
+/** Id della riga sul server, derivato da autore e id locale. Due autori con lo stesso id
+ * locale (un progetto JSON distribuito alla classe, lo stesso progetto aperto con un'altra
+ * identità anonima) scrivono su righe distinte, e un id locale in qualunque formato diventa
+ * un uuid valido per la colonna della tabella. */
+export function serverIdOf(userId: string, localId: string): string {
+  return uuidv5(`${userId}:${localId}`, SPAZIO_ID_SERVER)
+}
+
+/** Vero quando l'annotazione diventa una riga valida della tabella, cioè con tempi finiti,
+ * tassonomia e termine presenti. Le altre restano nel solo progetto locale. */
+export function isShareable(a: Annotation): boolean {
+  return (
+    Number.isFinite(a.startSec) &&
+    Number.isFinite(a.endSec) &&
+    typeof a.taxonomy === 'string' &&
+    a.taxonomy.length >= 1 &&
+    a.taxonomy.length <= 32 &&
+    typeof a.termId === 'string' &&
+    a.termId.trim().length >= 1
+  )
+}
 
 /** Riga della tabella public.annotations, come la restituisce Supabase. */
 export interface AnnotationRow {
@@ -45,9 +72,12 @@ export interface SyncPlan {
   deletes: string[]
 }
 
+/** Piano d'invio sulle sole annotazioni condivisibili. Una già inviata che smette di
+ * esserlo conta come tolta e si segna cancellata. */
 export function planSync(local: Annotation[], synced: SyncedState): SyncPlan {
-  const upserts = local.filter((a) => synced[a.id] !== a.updatedAt)
-  const presenti = new Set(local.map((a) => a.id))
+  const condivisibili = local.filter(isShareable)
+  const upserts = condivisibili.filter((a) => synced[a.id] !== a.updatedAt)
+  const presenti = new Set(condivisibili.map((a) => a.id))
   const deletes = Object.keys(synced).filter((id) => !presenti.has(id))
   return { upserts, deletes }
 }
@@ -60,16 +90,23 @@ export function applyPlan(synced: SyncedState, plan: SyncPlan): SyncedState {
   return next
 }
 
-export function toRow(a: Annotation, classId: string): Omit<AnnotationRow, 'author' | 'updated_at' | 'deleted_at'> {
+/** Riga della tabella per un'annotazione condivisibile dell'utente, con l'id derivato e i
+ * valori portati dentro i vincoli della tabella. */
+export function toRow(
+  a: Annotation,
+  classId: string,
+  userId: string,
+): Omit<AnnotationRow, 'author' | 'updated_at' | 'deleted_at'> {
   const start = Math.max(0, a.startSec)
+  const etichetta = typeof a.termLabel === 'string' && a.termLabel.trim() ? a.termLabel : a.termId
   return {
-    id: a.id,
+    id: serverIdOf(userId, a.id),
     class_id: classId,
     start_sec: start,
     end_sec: Math.max(start, a.endSec),
     taxonomy: a.taxonomy,
-    term_id: a.termId,
-    term_label: a.termLabel.slice(0, 160),
+    term_id: a.termId.slice(0, 120),
+    term_label: etichetta.slice(0, 160),
     note: (a.note ?? '').slice(0, 1000),
     color: /^#[0-9a-fA-F]{6}$/.test(a.color) ? a.color : '#94a3b8',
   }
@@ -105,22 +142,23 @@ export function applyRemoteRow(
 }
 
 /** Stato di partenza quando si entra in una classe, dalle righe lette sul server. Una propria
- * annotazione presente anche nel progetto locale vale già inviata nella versione locale, e
- * parte solo alla modifica successiva; una propria annotazione assente dal progetto resta
- * nella classe, fuori dallo stato inviato, così il rientro con un progetto diverso lascia
- * intatte le annotazioni condivise prima. Le righe degli altri formano la mappa remota. */
+ * riga si riconosce dall'id derivato. Se l'annotazione locale corrispondente c'è, vale già
+ * inviata nella versione locale e parte solo alla modifica successiva; una propria riga senza
+ * annotazione locale resta nella classe, fuori dallo stato inviato, così il rientro con un
+ * progetto diverso lascia intatte le annotazioni condivise prima. Le righe degli altri
+ * formano la mappa remota. */
 export function reconcileOnJoin(
   local: Annotation[],
   rows: AnnotationRow[],
   myUserId: string,
 ): { synced: SyncedState; others: Record<string, RemoteAnnotation> } {
-  const localById = new Map(local.map((a) => [a.id, a]))
+  const localByServerId = new Map(local.filter(isShareable).map((a) => [serverIdOf(myUserId, a.id), a]))
   const synced: SyncedState = {}
   let others: Record<string, RemoteAnnotation> = {}
   for (const r of rows) {
     if (r.author === myUserId) {
-      const mine = localById.get(r.id)
-      if (mine && !r.deleted_at) synced[r.id] = mine.updatedAt
+      const mine = localByServerId.get(r.id)
+      if (mine && !r.deleted_at) synced[mine.id] = mine.updatedAt
     } else {
       others = applyRemoteRow(others, r, myUserId)
     }

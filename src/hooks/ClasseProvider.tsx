@@ -29,6 +29,7 @@ import {
   applyPlan,
   applyRemoteRow,
   colorForMember,
+  isShareable,
   normalizeCode,
   normalizeNickname,
   planSync,
@@ -123,8 +124,9 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
   const runSync = useCallback(async () => {
     const client = clientRef.current
     const classe = info
+    const userId = me?.userId
     const gen = genRef.current
-    if (!client || !classe) return
+    if (!client || !classe || !userId) return
     if (syncingRef.current === gen) {
       pendingRef.current = gen
       return
@@ -138,12 +140,12 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
         pendingRef.current = 0
         const plan = planSync(annotationsRef.current, syncedRef.current)
         if (plan.upserts.length) {
-          await pushAnnotations(client, classe.id, plan.upserts)
+          await pushAnnotations(client, classe.id, userId, plan.upserts)
           if (genRef.current !== gen) return
           syncedRef.current = applyPlan(syncedRef.current, { upserts: plan.upserts, deletes: [] })
         }
         if (plan.deletes.length) {
-          await markDeleted(client, classe.id, plan.deletes)
+          await markDeleted(client, classe.id, userId, plan.deletes)
           if (genRef.current !== gen) return
           syncedRef.current = applyPlan(syncedRef.current, { upserts: [], deletes: plan.deletes })
         }
@@ -159,7 +161,7 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
     } finally {
       if (syncingRef.current === gen) syncingRef.current = 0
     }
-  }, [info])
+  }, [info, me])
 
   useEffect(() => {
     runSyncRef.current = runSync
@@ -356,7 +358,7 @@ export function ClasseProvider({ children }: { children: ReactNode }) {
   )
   const summary = useMemo(() => {
     if (!shareable || !me) return []
-    const own = (project?.annotations ?? []).map((a) => ({ ...a, author: me.userId }))
+    const own = (project?.annotations ?? []).filter(isShareable).map((a) => ({ ...a, author: me.userId }))
     return summarizeTerms([...remote, ...own])
   }, [shareable, remote, me, project?.annotations])
 

@@ -4,14 +4,18 @@ import {
   applyPlan,
   applyRemoteRow,
   colorForMember,
+  isShareable,
   normalizeCode,
   normalizeNickname,
   planSync,
   reconcileOnJoin,
+  serverIdOf,
   summarizeTerms,
   toRow,
   type AnnotationRow,
 } from './classeDiff'
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 
 function ann(id: string, updatedAt: string, extra: Partial<Annotation> = {}): Annotation {
   return {
@@ -61,16 +65,47 @@ describe('planSync', () => {
     const local = [ann('a', 't1')]
     expect(planSync(local, { a: 't1' })).toEqual({ upserts: [], deletes: [] })
   })
+
+  it('lascia fuori le annotazioni non condivisibili e cancella quelle già inviate', () => {
+    const local = [ann('a', 't1', { startSec: Number.NaN }), ann('b', 't2', { termId: '  ' })]
+    expect(planSync(local, { a: 't1' })).toEqual({ upserts: [], deletes: ['a'] })
+  })
+})
+
+describe('serverIdOf', () => {
+  it('è stabile, cambia con l\'autore e dà un uuid anche da un id qualsiasi', () => {
+    const id = serverIdOf('io', 'a')
+    expect(id).toMatch(UUID)
+    expect(serverIdOf('io', 'a')).toBe(id)
+    expect(serverIdOf('altro', 'a')).not.toBe(id)
+    expect(serverIdOf('io', 'ann_001 con spazi')).toMatch(UUID)
+  })
+})
+
+describe('isShareable', () => {
+  it('vuole tempi finiti, tassonomia e termine', () => {
+    expect(isShareable(ann('a', 't'))).toBe(true)
+    expect(isShareable(ann('a', 't', { endSec: Number.POSITIVE_INFINITY }))).toBe(false)
+    expect(isShareable(ann('a', 't', { termId: '' }))).toBe(false)
+    expect(isShareable({ ...ann('a', 't'), taxonomy: undefined } as unknown as Annotation)).toBe(false)
+  })
 })
 
 describe('toRow', () => {
   it('rispetta i vincoli della tabella', () => {
-    const r = toRow(ann('a', 't', { startSec: -1, endSec: -3, color: 'rosso', termLabel: 'x'.repeat(200) }), 'c1')
+    const r = toRow(ann('a', 't', { startSec: -1, endSec: -3, color: 'rosso', termLabel: 'x'.repeat(200) }), 'c1', 'io')
     expect(r.start_sec).toBe(0)
     expect(r.end_sec).toBeGreaterThanOrEqual(r.start_sec)
     expect(r.color).toBe('#94a3b8')
     expect(r.term_label).toHaveLength(160)
     expect(r.class_id).toBe('c1')
+  })
+
+  it('usa l\'id derivato, sostituisce un\'etichetta vuota col termine e accorcia il termine', () => {
+    const r = toRow(ann('a', 't', { termLabel: '  ', termId: 'k'.repeat(130) }), 'c1', 'io')
+    expect(r.id).toBe(serverIdOf('io', 'a'))
+    expect(r.term_id).toHaveLength(120)
+    expect(r.term_label).toBe('k'.repeat(130))
   })
 })
 
@@ -161,7 +196,11 @@ describe('normalizeCode e normalizeNickname', () => {
 
 describe('reconcileOnJoin', () => {
   it('lascia nella classe le proprie annotazioni assenti dal progetto locale', () => {
-    const righe = [row('mia-vecchia', 'io'), row('mia-anche-qui', 'io'), row('sua', 'altro')]
+    const righe = [
+      row(serverIdOf('io', 'mia-vecchia'), 'io'),
+      row(serverIdOf('io', 'mia-anche-qui'), 'io'),
+      row('sua', 'altro'),
+    ]
     const { synced, others } = reconcileOnJoin([ann('mia-anche-qui', 't-locale')], righe, 'io')
     expect(synced).toEqual({ 'mia-anche-qui': 't-locale' })
     expect(Object.keys(others)).toEqual(['sua'])
@@ -170,9 +209,17 @@ describe('reconcileOnJoin', () => {
   })
 
   it('rimanda una propria annotazione rimossa sul server ma ancora presente nel progetto', () => {
-    const righe = [row('a', 'io', { deleted_at: '2026-12-13T11:00:00Z' })]
+    const righe = [row(serverIdOf('io', 'a'), 'io', { deleted_at: '2026-12-13T11:00:00Z' })]
     const { synced } = reconcileOnJoin([ann('a', 't1')], righe, 'io')
     expect(synced).toEqual({})
+    expect(planSync([ann('a', 't1')], synced).upserts.map((a) => a.id)).toEqual(['a'])
+  })
+
+  it('tratta come altrui la riga di un altro autore con lo stesso id locale', () => {
+    const righe = [row(serverIdOf('altro', 'a'), 'altro')]
+    const { synced, others } = reconcileOnJoin([ann('a', 't1')], righe, 'io')
+    expect(synced).toEqual({})
+    expect(Object.keys(others)).toEqual([serverIdOf('altro', 'a')])
     expect(planSync([ann('a', 't1')], synced).upserts.map((a) => a.id)).toEqual(['a'])
   })
 
