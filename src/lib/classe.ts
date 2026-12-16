@@ -216,19 +216,23 @@ export interface ClassHandlers {
 }
 
 /** Canale Realtime della classe, con annotazioni, partecipanti e chiusura. Supabase
- * controlla ogni INSERT e UPDATE con le politiche RLS di chi ascolta. Gli eventi DELETE si
- * lasciano cadere, perché le cancellazioni viaggiano come UPDATE di deleted_at e la chiusura
- * come UPDATE di closed_at. */
+ * controlla ogni INSERT e UPDATE con le politiche RLS di chi ascolta. Sulle annotazioni si
+ * ascoltano solo INSERT e UPDATE, perché Realtime consegna i DELETE senza controllo RLS; le
+ * cancellazioni viaggiano come UPDATE di deleted_at e la chiusura come UPDATE di closed_at.
+ * L'uscita di un partecipante arriva come DELETE su members con la sola chiave primaria, che
+ * contiene classe e utente. */
 export function subscribeClass(client: SupabaseClient, classId: string, h: ClassHandlers): RealtimeChannel {
   return client
     .channel(`classe-${classId}`)
     .on(
       'postgres_changes',
-      { event: '*', schema: 'public', table: 'annotations', filter: `class_id=eq.${classId}` },
-      (payload) => {
-        if (payload.eventType === 'DELETE') return
-        h.onAnnotation(payload.new as AnnotationRow)
-      },
+      { event: 'INSERT', schema: 'public', table: 'annotations', filter: `class_id=eq.${classId}` },
+      (payload) => h.onAnnotation(payload.new as AnnotationRow),
+    )
+    .on(
+      'postgres_changes',
+      { event: 'UPDATE', schema: 'public', table: 'annotations', filter: `class_id=eq.${classId}` },
+      (payload) => h.onAnnotation(payload.new as AnnotationRow),
     )
     .on(
       'postgres_changes',
@@ -244,6 +248,14 @@ export function subscribeClass(client: SupabaseClient, classId: string, h: Class
       (payload) => {
         const r = payload.new as { user_id: string; nickname: string; joined_at: string }
         h.onMember({ userId: r.user_id, nickname: r.nickname, joinedAt: r.joined_at }, false)
+      },
+    )
+    .on(
+      'postgres_changes',
+      { event: 'DELETE', schema: 'public', table: 'members', filter: `class_id=eq.${classId}` },
+      (payload) => {
+        const r = payload.old as { user_id?: string }
+        if (r.user_id) h.onMember({ userId: r.user_id, nickname: '', joinedAt: '' }, true)
       },
     )
     .on(
