@@ -81,6 +81,8 @@
     "currentTime": "Time",
     "selection": "Selection",
     "noSelection": "No selection: click and drag on the waveform",
+    "regionsHint": "Drag a label to move its region, an edge to resize it. Click a label to play it.",
+    "regionsHintTouch": "Drag a label to move its region. Tap it to play the region and show its edges, then drag an edge to resize it.",
     "spectrogram": "Spectrogram"
   },
   "panel": {

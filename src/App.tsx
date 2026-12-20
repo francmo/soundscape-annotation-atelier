@@ -58,7 +58,8 @@ function AppShell() {
               <RelationsPanel />
             </div>
             <div className="lg:sticky lg:top-20 lg:max-h-[calc(100vh-6rem)]">
-              <AnnotationPanel />
+              {/* La chiave chiude i moduli aperti quando si passa a un altro progetto. */}
+              <AnnotationPanel key={project.id} />
             </div>
           </div>
         )}

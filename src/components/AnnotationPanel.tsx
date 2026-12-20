@@ -88,6 +88,20 @@ export default function AnnotationPanel() {
     }
   }
 
+  // Lo stesso vale per il modulo di modifica di una sezione. Se il suo riquadro si sposta sulla
+  // forma d'onda mentre il modulo è aperto, i campi seguono i tempi nuovi, altrimenti il
+  // salvataggio di un'etichetta riporterebbe la sezione dov'era.
+  const editingSection = editingStructId ? project?.structure.find((s) => s.id === editingStructId) : undefined
+  const [prevSection, setPrevSection] = useState(editingSection)
+  if (editingSection !== prevSection) {
+    setPrevSection(editingSection)
+    // Si aggiorna solo l'estremo cambiato, così un tempo scritto a mano nell'altro campo resta.
+    if (editingSection && prevSection?.id === editingSection.id) {
+      if (prevSection.startSec !== editingSection.startSec) setEditingStructStart(formatTime(editingSection.startSec))
+      if (prevSection.endSec !== editingSection.endSec) setEditingStructEnd(formatTime(editingSection.endSec))
+    }
+  }
+
   const submitStructure = () => {
     if (!structLabel.trim()) return
     const startSec = parseTime(structStart)
@@ -134,8 +148,12 @@ export default function AnnotationPanel() {
 
   const saveEditStruct = () => {
     if (!editingStructId) return
-    const startSec = parseTime(editingStructStart)
-    const endSec = parseTime(editingStructEnd)
+    // Un tempo lasciato com'era conserva la precisione del progetto, che il campo tronca al
+    // millesimo.
+    const typed = (text: string, current: number | undefined) =>
+      current !== undefined && text === formatTime(current) ? current : parseTime(text)
+    const startSec = typed(editingStructStart, editingSection?.startSec)
+    const endSec = typed(editingStructEnd, editingSection?.endSec)
     if (startSec === null || endSec === null || endSec <= startSec) {
       setStructTimeError(true)
       return

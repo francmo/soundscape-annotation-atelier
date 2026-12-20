@@ -81,6 +81,8 @@
     "currentTime": "Tempo",
     "selection": "Selezione",
     "noSelection": "Nessuna selezione: clicca e trascina sul waveform",
+    "regionsHint": "Trascina un'etichetta per spostare il riquadro, un bordo per ridimensionarlo. Un clic sull'etichetta lo fa ascoltare.",
+    "regionsHintTouch": "Trascina un'etichetta per spostare il riquadro. Toccala per ascoltarlo e mostrare i bordi, poi trascina un bordo per ridimensionarlo.",
     "spectrogram": "Spettrogramma"
   },
   "panel": {

@@ -62,19 +62,19 @@ export default function NotationOverlay({ ws, marks, durationSec, height = 30 }:
         setPxPerSec(w / durationSec)
       }
     }
+    // A scorrere è il contenitore di Wavesurfer, non il suo wrapper.
     const syncScroll = () => {
-      const wrapper = ws.getWrapper()
-      if (innerRef.current && wrapper) {
-        innerRef.current.style.transform = `translateX(${-wrapper.scrollLeft}px)`
-      }
+      if (innerRef.current) innerRef.current.style.transform = `translateX(${-ws.getScroll()}px)`
     }
 
     recompute()
+    syncScroll()
     const unsubs = [
       ws.on('ready', recompute),
       ws.on('redrawcomplete', recompute),
       ws.on('zoom', recompute),
       ws.on('scroll', syncScroll),
+      ws.on('zoom', syncScroll),
     ]
     window.addEventListener('resize', recompute)
     return () => {
