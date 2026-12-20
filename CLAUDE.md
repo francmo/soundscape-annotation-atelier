@@ -51,6 +51,9 @@ npm run build    # tsc -b + vite build (gate prima di ogni push)
   delle tassonomie rigenerare il vocabolario. Entrambe le cartelle sono fuori dalla
   precache del service worker (`globIgnores` in `vite.config.ts`) e servite con
   CORS da `vercel.json`.
+- A ogni rilascio si aggiornano anche `CHANGELOG.md`, `CITATION.cff` (versione e data),
+  il BibTeX e i limiti noti dei due README. `README.md` e `CHANGELOG.md` sono in inglese,
+  `README.it.md` segue lo stesso ordine.
 - Italiano corretto con accenti veri, niente em dash, anche in stringhe,
   commenti e documentazione.
 

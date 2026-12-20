@@ -1,0 +1,50 @@
+Soundscape Annotation Atelier
+Copyright 2026 Francesco Mariano (https://francescomariano.art)
+
+The source code is licensed under the Apache License, Version 2.0.
+The full text is in LICENSE.
+
+The following material is licensed under the Creative Commons Attribution 4.0
+International License (CC BY 4.0). The full text is in LICENSE-CC-BY-4.0.
+
+- the controlled vocabulary, src/data/taxonomies.json
+- the notation signs, src/data/notationSigns.json
+- the published SKOS vocabulary, public/vocab/
+- the IIIF demo, public/iiif/demo/
+- the documentation, README.md, README.it.md, CHANGELOG.md and docs/
+
+The recording linked by the IIIF demo is hosted at fixtures.iiif.io and is subject
+to separate rights.
+
+Main third-party software used by the app, each under its own license
+---------------------------------------------------------------------
+
+- React and React DOM (MIT)
+- wavesurfer.js (BSD-3-Clause)
+- i18next, react-i18next and i18next-browser-languagedetector (MIT)
+- idb (ISC)
+- jsPDF and jsPDF-AutoTable (MIT), with canvg (MIT), DOMPurify (MPL-2.0 or
+  Apache-2.0) and html2canvas (MIT)
+- Lucide (ISC)
+- Tailwind CSS (MIT)
+- uuid (MIT)
+- Workbox, through vite-plugin-pwa (MIT)
+
+package.json lists the build and test tools, and package-lock.json records every
+package with its version and license.
+
+Font included in this repository and embedded in the PDF
+--------------------------------------------------------
+
+- Noto Sans Regular, public/fonts/NotoSans-Regular.ttf
+  Copyright 2022 The Noto Project Authors
+  (https://github.com/notofonts/latin-greek-cyrillic)
+  SIL Open Font License 1.1, https://scripts.sil.org/OFL
+
+Fonts that the app loads from Google Fonts
+------------------------------------------
+
+- Inter, Copyright 2020 The Inter Project Authors
+  (https://github.com/rsms/inter), SIL Open Font License 1.1
+- JetBrains Mono, Copyright 2020 The JetBrains Mono Project Authors
+  (https://github.com/JetBrains/JetBrainsMono), SIL Open Font License 1.1

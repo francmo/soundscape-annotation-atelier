@@ -1,216 +1,207 @@
 # Soundscape Annotation Atelier
 
-Progressive Web App per l'annotazione first-hand di soundscape, field recording e composizione elettroacustica con vocabolario controllato (128 termini in otto tassonomie canoniche), strati sincronici, notazione spettromorfologica originale e relazioni form-building, sul modello dell'Aural Sonology.
+A web app for annotating soundscapes, field recordings and electroacoustic music by ear, with a controlled vocabulary, an original notation and exports to JSON, PDF and IIIF.
 
-Companion del repo `soundscape-audio-analysis`: il JSON esportato (schema 1.0) è compatibile con la pipeline di analisi della skill, che lo arricchisce e lo confronta con la propria lettura automatica (`soundscape compare`).
+**[Open the app](https://atelier.francescomariano.art/)** | [Changelog](CHANGELOG.md) | [Versione italiana](README.it.md)
 
-URL: https://atelier.francescomariano.art/ (alias https://soundscape-annotation-atelier.vercel.app/)
+![Loading a recording, selecting a range, choosing the term Biophony, adding a note and saving the project](docs/screenshots/annotate.gif)
 
-## Caratteristiche
+## What it does
 
-- Caricamento audio locale, nessun upload sul server. Formati garantiti: WAV, MP3, FLAC, OGG. Formati condizionati al codec del browser: M4A/AAC (alcuni file `.m4a` da iPhone Memo Vocali con codec HE-AAC possono fallire la decodifica; in quel caso un banner ambrato segnala il problema e invita a convertire il file in WAV o MP3 con un convertitore online come cloudconvert.com).
-- Waveform interattiva con Wavesurfer.js, drag selection per range temporali, marker editabili (drag e resize), spettrogramma a scala mel.
-- Vocabolario controllato di 128 termini distribuiti in otto tassonomie canoniche:
-  - **Schaeffer**, tipo-morfologia (massa, grain, allure, criterio di mantenimento, calibre, profilo dinamico).
-  - **Smalley**, spettromorfologia (spectral typology, spectral space, occupancy, motion, growth, behaviour, onset, continuant, termination, surrogacy, gesture e texture).
-  - **Schafer**, paesaggio sonoro (keynote/signal/soundmark, Hi-Fi/Lo-Fi, sette bande spettrali).
-  - **Krause**, ipotesi della nicchia acustica (biofonia, antropofonia, geofonia, nicchia spettrale e temporale, frequency partitioning).
-  - **Chion**, modi di ascolto (causale, semantico, ridotto).
-  - **Truax**, comunicazione acustica (listening modes, communication levels).
-  - **Westerkamp**, soundwalking (soundwalk, indexical listening, inductive listening, soundscape composition).
-  - **Wishart**, sonic art (topologie, continuità, aggregazioni).
-- Tab `Struttura` per annotazioni libere su macroforma e note interpretative, mantenute distinte dalle annotazioni controllate (schema separato `structure`).
-- Strati sincronici (Fase 2 dell'Aural Sonology): le annotazioni si assegnano a strati sovrapposti (primo piano, sfondo, sorgenti simultanee), anche promuovendo gli strati suggeriti dalla skill.
-- Notazione spettromorfologica (Fase 3): corsia sotto il waveform con 15 segni originali in sei famiglie (tipologia e mantenimento, massa, profilo dinamico, profilo di massa, grana e allure, moto), piazzati a click o trascinati dalla palette, con una bozza di partitura proposta dall'analisi della skill. I glifi sono forme geometriche disegnate per questo progetto, non i segni di Thoresen e Hedman né il font Sonova.
-- Relazioni form-building (Fase 4): archi fra annotazioni, sezioni, strati e segni con un tipo di relazione formale.
-- Persistenza locale via IndexedDB con salvataggio automatico e ripristino dell'ultimo progetto aperto. Non è un backup: il backup reale è l'export JSON più l'audio originale.
-- Esportazione JSON (schema 1.0) deterministica e re-importabile, esportazione PDF tipografica, esportazione IIIF Presentation API 3.0 (dalla v2.1.0, vedi sotto).
-- Bilingue IT/EN, installabile come PWA, funziona offline.
-- Bridge Python `scripts/sync_taxonomies.py` per sincronizzare il vocabolario fra PWA e skill `soundscape-audio-analysis`.
+- **Annotation by ear.** Select a time range on the waveform, tag it with one of 128 terms from eight taxonomies, add a note. Each annotation stays on the waveform as a coloured region.
+- **Form and layers.** Give structural sections your own labels, organise annotations into synchronic layers, and link elements with form-building relations. Relations between timed elements appear as arcs on the timeline.
+- **Notation.** Place 15 original spectromorphological signs on a lane under the waveform.
+- **Local and offline.** Audio and projects stay in the browser. The app can be installed and works offline, with an interface in English and Italian.
+- **Open formats.** JSON that can be imported again, a print-ready PDF, and a IIIF Presentation 3.0 manifest linked to a SKOS vocabulary.
 
-## Export IIIF (Presentation API 3.0)
+## Screenshots
 
-Un progetto si esporta anche come Manifest IIIF Presentation 3 (bottone `Esporta IIIF`, funzione pura `buildIiifManifest` in `src/lib/iiifExporter.ts`, coperta dai test in `src/lib/iiifExporter.test.ts`).
+| | |
+|---|---|
+| ![Six annotations drawn on the waveform and listed beside it, with notation signs and relation arcs below](docs/screenshots/waveform.png)<br>Annotations, with notation signs and relations on the same timeline | ![The eight taxonomies and the first terms of Smalley's spectromorphology](docs/screenshots/vocabulary.png)<br>The vocabulary, with a selection ready to be tagged |
+| ![Three sections in the list and a fourth being added](docs/screenshots/structure.png)<br>Structural sections, with times taken from the selection | ![The window that exports a IIIF manifest](docs/screenshots/export-iiif.png)<br>The IIIF export |
 
-### Che cosa contiene il manifest
+The recording in the images is a synthetic harbour soundscape made for this page.
 
-- La registrazione diventa un `Canvas` con la sola `duration`, dipinto da una risorsa `Sound` all'URL pubblico indicato nella finestra di export. L'Atelier non carica audio, l'hosting resta a chi pubblica.
-- Ogni annotazione controllata diventa una Web Annotation con motivazione `tagging` (più `commenting` se c'è la nota): un `TextualBody` con termine, tassonomia e gruppo nella lingua di annotazione, una `SpecificResource` con `purpose: classifying` verso l'URI del termine nel vocabolario SKOS, e il target sul canvas con frammento temporale `#t=inizio,fine` (Media Fragments URI). Le date `created` e `modified` sono quelle dell'annotazione.
-- Gli strati diventano `AnnotationPage` distinte (una pagina per strato, più una pagina di default per le annotazioni senza strato); le sezioni di struttura diventano `Range` in `structures`, con l'item `Canvas` e il frammento `t=` sull'id come nelle ricette 0026 e 0064 del Cookbook; i segni di notazione diventano annotazioni `describing` con l'URI del segno nello schema `notation` del vocabolario. Le relazioni non vengono esportate (il loro target sarebbe un'altra annotazione, non il canvas).
-- `metadata` bilingue (fonte, vocabolario in uso letto dai dati, lingua di annotazione, data di inizio, genere); i valori senza lingua usano la chiave `none`. `seeAlso` punta all'indice del vocabolario SKOS e, se indicato, al JSON dell'Atelier pubblicato accanto al manifest.
-- Nessun dato personale: annotatore e autore restano nel JSON dell'Atelier e non entrano nel manifest.
+## Try it
 
-Regole di robustezza applicate all'export:
+The app is free and runs in the browser at **https://atelier.francescomariano.art/**.
 
-- i frammenti temporali stanno sempre dentro `[0, duration]` (la specifica vieta contenuti fuori dalle dimensioni del canvas) e un intervallo di durata zero, o con la fine prima dell'inizio, diventa un punto `#t=inizio`;
-- gli identificatori entrano negli URI con percent-encoding dei soli caratteri vietati, lasciando intatti i caratteri non ASCII, così l'URI del termine coincide con l'`@id` del vocabolario (`schaeffer.massa.cannelée`);
-- un termine non più presente nel vocabolario mantiene l'etichetta nel `TextualBody` ma non riceve un URI `classifying` che non risolverebbe;
-- un progetto senza durata audio valida non si esporta (la finestra lo segnala), e gli URI di base devono essere assoluti `http(s)` senza frammento `#`.
+1. **Load** an audio file, in WAV, MP3, FLAC, OGG, M4A, AAC or AIFF. Your browser decodes it, and WAV and MP3 are the safest choices.
+2. **Annotate.** Drag on the waveform to select a range, then choose a term. The region that appears moves by its label and resizes by its edges, and a click on the label plays it up to its end. On touch screens, tap the label to show the edges. Notes go in the *Annotations* tab, sections in the *Structure* tab, layers, signs and relations in the panels below the waveform. The *Spectrogram* button adds a mel spectrogram up to 4 kHz.
+3. **Export** to JSON to keep working, to PDF to print or hand in, to IIIF to publish.
 
-### Pubblicare e consumare un manifest
+The app saves the project in the browser about a second after each change, and reopens the last one when you come back with the same browser. Before closing the page or starting a new project, confirm any note you are editing, then press *Save* in the header and wait for the green confirmation.
 
-1. Nella finestra di export imposta l'URI base dove pubblicherai il manifest (l'`id` del manifest sarà `<base>/manifest.json`, quello del canvas `<base>/canvas/1`) e l'URL pubblico dell'audio. La base del vocabolario resta quella dell'Atelier, a meno di ospitare una copia del vocabolario altrove.
-2. Pubblica `manifest.json` e l'audio su HTTPS con intestazione `Access-Control-Allow-Origin` (i viewer li leggono da un altro dominio). Se pubblichi anche il JSON dell'Atelier accanto al manifest, il `seeAlso` lo collega.
-3. Verifica il file con il validatore ufficiale, https://presentation-validator.iiif.io/ (versione 3.0), e aprilo in un viewer con supporto ai canvas audio, ad esempio Theseus: `https://theseusviewer.org/?iiif-content=<URL del manifest>`.
+For a backup, keep the exported JSON together with the original audio file. To resume from them, choose *Import JSON* and open the project, then choose *Select audio* and load the recording. Importing a project that is already in the browser replaces the saved copy, so export that one first if you need it.
 
-Per consumare il manifest da codice: le annotazioni stanno in `items[0].annotations[*].items`, ognuna con `target` (`<canvas>#t=inizio,fine`) e `body` come array di corpi con `purpose` `tagging`, `classifying` o `commenting`; il `source` del corpo `classifying` è un URI del vocabolario che restituisce JSON-LD (SKOS) con etichette e definizioni in italiano e inglese; le sezioni stanno in `structures[0].items`; `seeAlso[0]` è l'indice del vocabolario.
+**Known limit of version 2.1.4.** The spectrogram leaves the band above 4 kHz blank.
 
-### Demo pubblicata
+## Controlled vocabulary
 
-Una demo sta in `public/iiif/demo/` (progetto sintetico sull'audio pubblico dei fixture IIIF, manifest generato dall'exporter e verificato dal test golden `src/lib/iiifExporter.demo.test.ts`; `npm run demo:iiif` lo rigenera dopo una modifica all'exporter). Il manifest passa il validatore IIIF Presentation 3.0 senza errori né avvisi.
+128 terms in eight taxonomies, each with a label and a definition in English and Italian.
 
-- Manifest: https://atelier.francescomariano.art/iiif/demo/manifest.json
-- JSON dell'Atelier: https://atelier.francescomariano.art/iiif/demo/project.annotation.json
-- In Theseus: https://theseusviewer.org/?iiif-content=https://atelier.francescomariano.art/iiif/demo/manifest.json
+| Taxonomy | Terms | What it describes | Reference |
+|---|---|---|---|
+| Schaeffer, typo-morphology | 34 | Mass, grain, allure, maintenance criterion, calibre, dynamic profile | *Traité des objets musicaux*, 1966 |
+| Smalley, spectromorphology | 51 | Spectral typology, space and occupancy, motion, growth, behaviour, onset, continuant, termination, surrogacy, gesture and texture | *Spectromorphology*, 1997 |
+| Schafer, soundscape | 13 | Keynote, signal, soundmark and archetypal sounds, Hi-Fi and Lo-Fi, seven spectral bands | *The Tuning of the World*, 1977 |
+| Krause, acoustic niche hypothesis | 7 | Biophony, anthrophony, geophony, spectral and temporal niches, frequency partitioning, acoustic competition | *The Great Animal Orchestra*, 2012 |
+| Chion, listening modes | 3 | Causal, semantic and reduced listening | *Audio-Vision*, 1994 |
+| Truax, acoustic communication | 6 | Three listening modes and three levels of communication | *Acoustic Communication*, 1984 and 2001 |
+| Westerkamp, soundwalking | 4 | Soundwalk, indexical and inductive listening, soundscape composition | *Soundwalking*, 2007 |
+| Wishart, sonic art | 10 | Sonic topologies, continuity, aggregations | *On Sonic Art*, 1985 and 1996, *Audible Design*, 1994 |
 
-## Vocabolario SKOS (JSON-LD)
+The notation adds 15 signs in six categories (typology and sustainment, mass, dynamic profile, mass profile, grain and allure, motion). They are geometric shapes drawn for this project, distinct from the signs of Thoresen and Hedman and from the Sonova font. The app names them in Italian, and the published vocabulary has their names and definitions in both languages.
 
-Il vocabolario controllato è pubblicato come SKOS in JSON-LD sotto `https://atelier.francescomariano.art/vocab/`, con licenza CC BY 4.0 dichiarata (`dct:license`) nell'indice e in ogni schema.
+## IIIF export
 
-- `index.json`, elenco degli schemi e di tutti i concetti.
-- Un `skos:ConceptScheme` per tassonomia (`/vocab/schaeffer`, `/vocab/smalley`, ...), con `hasTopConcept` verso i gruppi, fonte e citazione bibliografica.
-- Un `skos:Concept` per gruppo (`/vocab/schaeffer.massa`) e per termine (`/vocab/schaeffer.massa.tonica`), con `prefLabel` e `definition` in italiano e inglese, `broader` e `inScheme`. L'URI di un termine è la base più il suo `termId`, lo stesso identificatore che compare nel JSON dell'Atelier.
-- Lo schema `notation` (`/vocab/notation`) pubblica il repertorio dei 15 segni originali, un concetto per segno (`/vocab/notation.tipologia.impulso`) in sei categorie (`/vocab/notation.tipologia`, ...), così anche i segni di notazione esportati in IIIF risolvono a una definizione.
+*Export IIIF* turns a project into a manifest of the [IIIF Presentation API 3.0](https://iiif.io/api/presentation/3.0/).
 
-Ogni URI risponde con il JSON-LD del concetto (il file `.json` corrispondente, servito con CORS). Esempio:
+| In the Atelier | In the manifest |
+|---|---|
+| Recording | `Canvas` with a `duration`, painted by a `Sound` at the public URL you enter |
+| Annotation | Web Annotation with motivation `tagging`, plus `commenting` when there is a note, with the SKOS URI of the term and a time fragment `#t=start,end` |
+| Layer | `AnnotationPage` of its own, when the layer contains annotations. Annotations without a layer share a default page |
+| Structural section | `Range` in `structures` |
+| Notation sign | Web Annotation with motivation `describing` and the SKOS URI of the sign, on a separate page |
 
-```sh
-curl https://atelier.francescomariano.art/vocab/schaeffer.massa.tonica
-```
+Times are clipped to the duration of the recording and rounded to the millisecond. A term that has left the vocabulary keeps its label without a URI. The names of author and annotator, and the relations between elements, stay in the JSON export.
 
-I file sono generati da `npm run vocab` (`scripts/build_vocab.py`) a partire da `src/data/taxonomies.json` e `src/data/notationSigns.json`, non si modificano a mano. `python3 scripts/build_vocab.py --check` verifica che `public/vocab/` sia allineato alle sorgenti, e il test `src/data/vocab.test.ts` fa lo stesso controllo dentro `npm run test`.
+Publishing a manifest takes three steps.
 
-## Stack
+1. In the export window replace the two prefilled addresses, which are the base URI of the manifest, for example `https://example.org/iiif/harbour`, and the public URL of the audio.
+2. Publish the exported file as `manifest.json` under that base, and the recording at its URL in the same format you annotated. Serve both over HTTPS with the header `Access-Control-Allow-Origin: *`.
+3. Check the manifest with the [IIIF validator](https://presentation-validator.iiif.io/), version 3.0, and open it in a viewer with audio support, such as [Theseus](https://theseusviewer.org/).
 
-- React 19 + TypeScript + Vite 8
-- Tailwind CSS v4
-- Wavesurfer.js 7 + Regions e Spectrogram plugin
-- Lucide React per le icone
-- i18next + react-i18next + browser-language-detector
-- idb (wrapper IndexedDB), jsPDF per il PDF, vite-plugin-pwa
+A demo is online. You can read its [manifest](https://atelier.francescomariano.art/iiif/demo/manifest.json), download the [Atelier project](https://atelier.francescomariano.art/iiif/demo/project.annotation.json) behind it or [open it in Theseus](https://theseusviewer.org/?iiif-content=https://atelier.francescomariano.art/iiif/demo/manifest.json).
 
-## Sviluppo
+## SKOS vocabulary
+
+Taxonomies, groups, terms and notation signs are published as [SKOS](https://www.w3.org/TR/skos-reference/) in JSON-LD, served with CORS headers. The URI of a term is `https://atelier.francescomariano.art/vocab/` followed by the `termId` found in the JSON export. [`index.json`](https://atelier.francescomariano.art/vocab/index.json) lists the nine schemes, the 128 terms and the 15 signs, and `broader` leads from each term or sign to its group.
 
 ```sh
-npm install
-npm run dev
+curl https://atelier.francescomariano.art/vocab/krause.biophony
 ```
 
-Apri il browser sul port indicato, trascina un file audio sopra la dropzone, seleziona un range sul waveform e scegli un termine dal vocabolario per crearne l'annotazione. Il tab `Struttura` permette di tracciare sezioni libere (apertura, sviluppo, coda, transizioni) con etichetta arbitraria.
-
-```sh
-npm run test   # vitest sulle lib pure (importer, format, notationSuggest, exporter IIIF, vocabolario)
-npm run lint   # eslint (react-hooks 7 e react-refresh), zero errori
+```jsonc
+{
+  "@context": { /* ... */ },
+  "@id": "https://atelier.francescomariano.art/vocab/krause.biophony",
+  "@type": "skos:Concept",
+  "notation": "krause.biophony",
+  "prefLabel": { "it": "Biofonia", "en": "Biophony" },
+  "definition": {
+    "it": "Suoni prodotti da organismi viventi non umani (animali, insetti).",
+    "en": "Sounds produced by non-human living organisms (animals, insects)."
+  },
+  "broader": "https://atelier.francescomariano.art/vocab/krause.fonti",
+  "inScheme": "https://atelier.francescomariano.art/vocab/krause"
+}
 ```
 
-## Build
+## JSON format
 
-```sh
-npm run build
-```
-
-Output in `dist/`. Il deploy è automatico su Vercel a ogni push su `main`; `vercel.json` aggiunge CORS e cache alle risorse `/iiif/` e `/vocab/` e il rewrite `/vocab/:id` verso `/vocab/:id.json`.
-
-## Sync vocabolari con la skill
-
-Da v0.4 la skill `soundscape-audio-analysis` è la fonte canonica del vocabolario controllato. La PWA pulla il file `references/taxonomies.json` della skill ogni volta che viene aggiornato, e committa il risultato. Dopo un sync va rigenerato il vocabolario SKOS con `npm run vocab`.
-
-```sh
-# Importa dalla skill (default da v0.4)
-python3 scripts/sync_taxonomies.py
-
-# Esporta dalla PWA verso la skill, da usare solo per promuovere modifiche fatte lato PWA
-python3 scripts/sync_taxonomies.py --export-to-skill
-
-# Anteprima delle azioni
-python3 scripts/sync_taxonomies.py --dry-run
-```
-
-### Annotazioni con `termId` orfani
-
-Se la skill aggiunge o rimuove termini dal vocabolario, le annotazioni esistenti che facevano riferimento a un termId rimosso restano valide ma compaiono nel pannello con un badge ambrato `Termine non più nel vocabolario`. Un banner di sintesi in cima al tab `Annotazioni` riporta il numero totale di orfani. Le annotazioni non vengono cancellate né riassegnate automaticamente: la riconciliazione resta una decisione editoriale. Nell'export IIIF gli orfani conservano l'etichetta ma non l'URI del termine.
-
-## Schema annotazione v1.0
-
-Il JSON esportato segue lo schema definito in `src/types/annotation.ts`. I blocchi `layers`, `notation` e `relations` sono additivi e opzionali; i blocchi `recording` e `analysis` prodotti dalla skill (contratto di interscambio 1.x) vengono preservati nel round-trip import ed export.
+A minimal project looks like this, with `uuid` in place of each unique identifier.
 
 ```jsonc
 {
   "schemaVersion": "1.0",
   "id": "uuid",
-  "audio": {
-    "filename": "presque_rien.wav",
-    "durationSeconds": 1260.5,
-    "sampleRate": 44100,
-    "channels": 2
-  },
-  "metadata": {
-    "title": "Presque Rien No. 1",
-    "author": "Luc Ferrari",
-    "year": 1970,
-    "language": "it",
-    "startedAt": "2026-05-05T10:30:00Z"
-  },
+  "audio": { "filename": "harbour-at-dawn.wav", "durationSeconds": 48, "sampleRate": 48000, "channels": 1 },
+  "metadata": { "title": "Harbour at dawn", "language": "en", "startedAt": "2026-12-20T13:00:00Z" },
   "annotations": [
     {
       "id": "uuid",
-      "startSec": 12.3,
-      "endSec": 24.7,
-      "taxonomy": "schaeffer",
-      "termId": "schaeffer.massa.tonica",
-      "termLabel": "Tonica",
-      "note": "Voce femminile su drone basso",
-      "color": "#a78bfa",
-      "createdAt": "...",
-      "updatedAt": "...",
-      "layerId": "uuid dello strato, opzionale"
+      "startSec": 6.1,
+      "endSec": 13.6,
+      "taxonomy": "krause",
+      "termId": "krause.biophony",
+      "termLabel": "Biophony",
+      "note": "Gull calls in three short groups.",
+      "color": "#22d3ee",
+      "createdAt": "2026-12-20T13:00:00Z",
+      "updatedAt": "2026-12-20T13:00:00Z"
     }
   ],
-  "structure": [
-    {
-      "id": "uuid",
-      "startSec": 0,
-      "endSec": 90,
-      "label": "Apertura",
-      "note": "Esposizione del paesaggio sonoro, transizione lenta verso il drone B"
-    }
-  ],
-  "layers": [{ "id": "uuid", "name": "primo piano", "order": 0 }],
-  "notation": [{ "id": "uuid", "startSec": 12.3, "signId": "tipologia.impulso", "anchor": "time", "createdAt": "...", "updatedAt": "..." }],
-  "relations": []
+  "structure": [{ "id": "uuid", "startSec": 0, "endSec": 15.5, "label": "Opening" }]
 }
 ```
 
-## Roadmap
+`sampleRate` is the rate at which the browser decoded the audio, and it can differ from that of the file. `layers`, `notation` and `relations` are optional, and the full schema is in [`src/types/annotation.ts`](src/types/annotation.ts). The importer accepts every 1.x version of the schema and keeps the top-level blocks added by other tools.
 
-- ✅ v0.1: MVP, vocabolario controllato, persistenza, export JSON.
-- ✅ v0.2: tassonomie a 128 termini, tab Struttura, bridge skill, export PDF tipografico, spettrogramma toggle, service worker e manifest (PWA installabile offline-first).
-- ✅ v0.3: lista progetti salvati con riapertura, eliminazione, import JSON v1.0 con riconciliazione audio.
-- ✅ v0.4: skill come fonte canonica del vocabolario (default sync `skill -> PWA`), validazione `termId` orfani con badge nel pannello e banner di sintesi.
-- ✅ v0.5: consumo lato skill delle annotazioni (comando `soundscape compare`, accordo fra annotazione umana e analisi automatica).
-- ✅ v2.0: Aural Sonology, strati sincronici, notazione spettromorfologica con segni originali, relazioni form-building, drag con pointer events (iOS).
-- ✅ v2.1: export IIIF Presentation API 3.0, vocabolario SKOS pubblicato, demo validata.
-- ✅ v2.1.1: review dell'export IIIF (frammenti dentro il canvas, URI dei segni di notazione risolvibili, orfani senza URI, metadata bilingui), schema `notation` nel vocabolario, lint a zero errori.
-- ✅ v2.1.2: finestre «Apri progetto» ed «Esporta IIIF» centrate sullo schermo, con lo sfondo oscurato per intero.
+## Companion toolkit
 
-## Come citare
+The JSON export feeds [soundscape-audio-analysis](https://github.com/francmo/soundscape-audio-analysis), an open source Python toolkit packaged as a Claude Code skill, which analyses the same recording and uses the same vocabulary.
 
-Se usi l'Atelier in un lavoro di ricerca o didattico, cita il software (il repository include un file `CITATION.cff`, GitHub lo mostra con "Cite this repository"):
+- `soundscape enrich` adds the results of the analysis to the JSON. Import the enriched file to review the layers and relations it suggests. The Atelier also derives a draft of the notation, whose signs you can confirm one at a time or all at once.
+- `soundscape compare` measures how far ear and machine agree on structural boundaries, families of sound sources and coverage of the annotations.
 
-> Mariano, F. (2026). *Soundscape Annotation Atelier* (versione 2.1.2) [software]. https://atelier.francescomariano.art/
+The method behind the two tools is described in the working paper [Soundscape Annotation](https://doi.org/10.5281/zenodo.20282495), in Italian with an English edition.
 
-e il working paper di cui la PWA è companion:
+The toolkit keeps the master copy of the vocabulary, in `~/.claude/skills/soundscape-audio-analysis/references/taxonomies.json`. `python3 scripts/sync_taxonomies.py --dry-run` shows the direction of the copy and the number of terms on each side. Without the option, the command replaces `src/data/taxonomies.json` as a whole, so compare the two files first. `npm run vocab` then rebuilds the SKOS files.
 
-> Mariano, F. (2026). *Soundscape Annotation: workflow iterativo,
-> stratificazione interpretativa e calibrazione di una skill di
-> analisi audio in didattica AFAM*. Working Paper 1.1, con edizione
-> inglese. Accademia di Belle Arti di Macerata.
-> https://doi.org/10.5281/zenodo.20282495
+## Run it locally
 
-Vedi il README della skill `soundscape-audio-analysis`
-(https://github.com/francmo/soundscape-audio-analysis)
-per la citazione BibTeX completa.
+Node.js 24 or later is recommended, and continuous integration runs on Node.js 26. The vocabulary scripts need Python 3.
 
-## Licenza
+```sh
+git clone https://github.com/francmo/soundscape-annotation-atelier.git
+cd soundscape-annotation-atelier
+npm ci
+npm run dev
+```
 
-Codice sotto Apache 2.0. Vocabolari controllati, repertorio dei segni di notazione e contenuti documentali sotto CC BY 4.0.
+| Command | What it does |
+|---|---|
+| `npm run lint` | Runs ESLint |
+| `npm run test` | Tests import, time formats, notation drafts, IIIF export and the index of the vocabulary |
+| `npm run build` | Checks the types and builds the app in `dist/` |
+| `npm run preview` | Serves the built app |
+| `npm run vocab` | Rebuilds the SKOS files in `public/vocab/` |
+| `python3 scripts/build_vocab.py --check` | Compares every SKOS file with its sources |
+| `npm run demo:iiif` | Rebuilds the demo manifest in `public/iiif/demo/` |
+
+In development the notation and phase lanes show sample content until the project has its own. Run `npm run build` and then `npm run preview` to see the app as it is published.
+
+Built with React 19, TypeScript, Vite 8, Tailwind CSS 4, wavesurfer.js 7, i18next, idb, jsPDF and vite-plugin-pwa.
+
+## How to cite
+
+Please cite the software and the working paper. GitHub also offers the citation of the software under *Cite this repository*.
+
+```bibtex
+@software{mariano2026atelier,
+  author  = {Mariano, Francesco},
+  title   = {{Soundscape Annotation Atelier}},
+  year    = {2026},
+  version = {2.1.4},
+  url     = {https://github.com/francmo/soundscape-annotation-atelier},
+  note    = {Web app at https://atelier.francescomariano.art/}
+}
+
+@techreport{mariano2026soundscape,
+  author      = {Mariano, Francesco},
+  title       = {{Soundscape Annotation: workflow iterativo,
+                  stratificazione interpretativa e calibrazione di
+                  una skill di analisi audio in didattica AFAM}},
+  institution = {Accademia di Belle Arti di Macerata},
+  year        = {2026},
+  month       = {11},
+  type        = {Working Paper},
+  number      = {v1.1},
+  doi         = {10.5281/zenodo.20282495},
+  url         = {https://doi.org/10.5281/zenodo.20282495},
+  note        = {In Italian, with an English edition}
+}
+```
+
+The DOI of the working paper always leads to its latest version.
+
+## Licenses
+
+- Code under the [Apache License 2.0](LICENSE).
+- Controlled vocabulary, notation signs, project and manifest of the IIIF demo, and documentation under [CC BY 4.0](LICENSE-CC-BY-4.0). The recording linked by the demo is subject to separate rights.
+- Third-party software and fonts under their own licenses. [`NOTICE`](NOTICE) names the main ones.
+
+Made by [Francesco Mariano](https://www.francescomariano.art/en/), composer and sound artist.
