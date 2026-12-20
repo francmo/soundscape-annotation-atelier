@@ -2,6 +2,24 @@
 
 All notable changes to the Soundscape Annotation Atelier. Dates are those of the release commits.
 
+## 2.1.3 - 2026-12-20
+
+### Fixed
+
+- Every annotation and structural section is drawn on the waveform as a coloured region. Earlier versions kept only the last one on screen.
+- The notation, relation and phase lanes follow the waveform when it scrolls. Earlier versions left them in place, and a sign added after scrolling got the wrong time.
+- Selections keep working after a two-finger touch on the waveform. Earlier versions stopped accepting them until the audio was loaded again.
+- A selection ends where the pointer is released. It used to end five pixels later.
+- A region keeps its length when it is moved against the start or the end of the recording, and dragging one edge leaves the other exactly where it was.
+- The form that edits a section follows its region when the region is moved or resized, and leaves untouched times exactly as they were. Opening another project closes it.
+
+### Changed
+
+- A selection can start over existing regions. Regions move by their label and resize by their edges, with annotations at the top and sections at the bottom.
+- A click on a label plays the region up to its end and brings its edges to the front. On touch screens only those edges can be dragged, so a finger close to another region leaves it as it is.
+- The waveform stays still while a pointer is pressed on it or on the lanes below, so a drag made during playback ends at the time under the pointer.
+- Labels of nearby regions are arranged in rows. Where they overlap, the start of each one stays visible, and zooming in gives them more room.
+
 ## 2.1.2 - 2026-12-13
 
 ### Added

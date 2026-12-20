@@ -26,7 +26,17 @@ npm run build    # tsc -b + vite build (gate prima di ogni push)
   schemaVersion va coordinato con la skill.
 - Wavesurfer Regions gestisce annotazioni e struttura via `region.data.kind`
   ('annotation' | 'structure' | 'selection'). Non cambiare il pattern senza
-  coordinare con `AudioWorkbench.tsx`.
+  coordinare con `AudioWorkbench.tsx`. Le regioni aggiunte dal codice passano da
+  `programmaticRef`, perché `addRegion` emette 'region-created' prima che ricevano il
+  loro data. Il disegno sta in `src/lib/waveformRegions.ts` e tocca solo i riquadri
+  cambiati. Il loro corpo lascia passare il puntatore, così una selezione può partire
+  anche sopra un riquadro. Sugli schermi a tocco si trascinano solo i bordi del riquadro
+  attivo, perché col dito i browser agganciano anche un bersaglio vicino.
+- Al plugin Regions arriva un puntatore alla volta (`src/lib/singlePointer.ts`), perché
+  dopo due dita insieme smette di accettare selezioni. Mentre si preme sulla forma d'onda
+  o sulle corsie lo scorrimento automatico si ferma (`ws.options.autoScroll`).
+- Le corsie sotto la forma d'onda seguono `ws.getScroll()`. A scorrere è il contenitore
+  di Wavesurfer, quindi lo `scrollLeft` del wrapper resta a zero.
 - IndexedDB (db `sa-atelier`) è persistenza locale, NON un backup. Il backup
   reale è export JSON + audio originale.
 - iOS Safari prima di dichiarare chiuso un rilascio - audio solo dopo gesture
@@ -40,6 +50,9 @@ npm run build    # tsc -b + vite build (gate prima di ogni push)
   delle tassonomie rigenerare il vocabolario. Entrambe le cartelle sono fuori dalla
   precache del service worker (`globIgnores` in `vite.config.ts`) e servite con
   CORS da `vercel.json`.
+- A ogni rilascio si aggiornano anche `CHANGELOG.md`, `CITATION.cff` (versione e data),
+  il BibTeX e i limiti noti dei due README. `README.md` e `CHANGELOG.md` sono in inglese,
+  `README.it.md` segue lo stesso ordine.
 - Italiano corretto con accenti veri, niente em dash, anche in stringhe,
   commenti e documentazione.
 
