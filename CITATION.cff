@@ -1,8 +1,8 @@
 cff-version: 1.2.0
-message: "Se usi l'Atelier in un lavoro di ricerca o didattico, cita il software e il working paper qui sotto."
+message: "If you use the Atelier in research or teaching, please cite the software and the working paper below."
 type: software
 title: "Soundscape Annotation Atelier"
-abstract: "Progressive Web App per l'annotazione first-hand di soundscape, field recording e composizione elettroacustica con vocabolario controllato (128 termini in otto tassonomie), notazione spettromorfologica originale, export JSON interoperabile con la skill soundscape-audio-analysis ed export IIIF Presentation API 3.0 con vocabolario SKOS."
+abstract: "Progressive web app for annotating soundscapes, field recordings and electroacoustic music by ear. It offers a controlled vocabulary of 128 terms in eight taxonomies, spectromorphological notation with original signs, a JSON format shared with the soundscape-audio-analysis toolkit and a IIIF Presentation API 3.0 export linked to a SKOS vocabulary."
 authors:
   - family-names: Mariano
     given-names: Francesco
@@ -27,9 +27,12 @@ references:
     authors:
       - family-names: Mariano
         given-names: Francesco
+        orcid: "https://orcid.org/0009-0003-4718-3633"
     year: 2026
+    month: 11
     institution:
       name: "Accademia di Belle Arti di Macerata"
     version: "1.1"
-    notes: "Working Paper 1.1 (20 novembre 2026), con edizione inglese; il DOI concept risolve sempre all'ultima versione"
     doi: 10.5281/zenodo.20282495
+    url: "https://doi.org/10.5281/zenodo.20282495"
+    notes: "Working paper 1.1, 20 November 2026, in Italian with an English edition. The DOI always resolves to the latest version."
