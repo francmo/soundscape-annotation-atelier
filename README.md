@@ -8,7 +8,7 @@ A web app for annotating soundscapes, field recordings and electroacoustic music
 
 ## What it does
 
-- **Annotation by ear.** Select a time range on the waveform, tag it with one of 128 terms from eight taxonomies, add a note.
+- **Annotation by ear.** Select a time range on the waveform, tag it with one of 128 terms from eight taxonomies, add a note. Each annotation stays on the waveform as a coloured region.
 - **Form and layers.** Give structural sections your own labels, organise annotations into synchronic layers, and link elements with form-building relations. Relations between timed elements appear as arcs on the timeline.
 - **Notation.** Place 15 original spectromorphological signs on a lane under the waveform.
 - **Local and offline.** Audio and projects stay in the browser. The app can be installed and works offline, with an interface in English and Italian.
@@ -18,7 +18,7 @@ A web app for annotating soundscapes, field recordings and electroacoustic music
 
 | | |
 |---|---|
-| ![Six annotations listed beside the waveform, with notation signs and relation arcs below it](docs/screenshots/waveform.png)<br>Annotations, with notation signs and relations on the same timeline | ![The eight taxonomies and the first terms of Smalley's spectromorphology](docs/screenshots/vocabulary.png)<br>The vocabulary, with a selection ready to be tagged |
+| ![Six annotations drawn on the waveform and listed beside it, with notation signs and relation arcs below](docs/screenshots/waveform.png)<br>Annotations, with notation signs and relations on the same timeline | ![The eight taxonomies and the first terms of Smalley's spectromorphology](docs/screenshots/vocabulary.png)<br>The vocabulary, with a selection ready to be tagged |
 | ![Three sections in the list and a fourth being added](docs/screenshots/structure.png)<br>Structural sections, with times taken from the selection | ![The window that exports a IIIF manifest](docs/screenshots/export-iiif.png)<br>The IIIF export |
 
 The recording in the images is a synthetic harbour soundscape made for this page.
@@ -28,14 +28,14 @@ The recording in the images is a synthetic harbour soundscape made for this page
 The app is free and runs in the browser at **https://atelier.francescomariano.art/**.
 
 1. **Load** an audio file, in WAV, MP3, FLAC, OGG, M4A, AAC or AIFF. Your browser decodes it, and WAV and MP3 are the safest choices.
-2. **Annotate.** Drag on the waveform to select a range, then choose a term. Notes go in the *Annotations* tab, sections in the *Structure* tab, layers, signs and relations in the panels below the waveform. The *Spectrogram* button adds a mel spectrogram up to 4 kHz.
+2. **Annotate.** Drag on the waveform to select a range, then choose a term. The region that appears moves by its label and resizes by its edges, and a click on the label plays it up to its end. On touch screens, tap the label to show the edges. Notes go in the *Annotations* tab, sections in the *Structure* tab, layers, signs and relations in the panels below the waveform. The *Spectrogram* button adds a mel spectrogram up to 4 kHz.
 3. **Export** to JSON to keep working, to PDF to print or hand in, to IIIF to publish.
 
 The app saves the project in the browser about a second after each change, and reopens the last one when you come back with the same browser. Before closing the page or starting a new project, confirm any note you are editing, then press *Save* in the header and wait for the green confirmation.
 
 For a backup, keep the exported JSON together with the original audio file. To resume from them, choose *Import JSON* and open the project, then choose *Select audio* and load the recording. Importing a project that is already in the browser replaces the saved copy, so export that one first if you need it.
 
-**Known limits of version 2.1.2.** The waveform shows at most one coloured region at a time, while the lists and the exports keep every annotation and section. The spectrogram leaves the band above 4 kHz blank.
+**Known limit of version 2.1.3.** The spectrogram leaves the band above 4 kHz blank.
 
 ## Controlled vocabulary
 
@@ -175,7 +175,7 @@ Please cite the software and the working paper. GitHub also offers the citation 
   author  = {Mariano, Francesco},
   title   = {{Soundscape Annotation Atelier}},
   year    = {2026},
-  version = {2.1.2},
+  version = {2.1.3},
   url     = {https://github.com/francmo/soundscape-annotation-atelier},
   note    = {Web app at https://atelier.francescomariano.art/}
 }

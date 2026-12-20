@@ -8,7 +8,7 @@ Una web app per annotare a orecchio soundscape, field recording e musica elettro
 
 ## Che cosa fa
 
-- **Annotazione a orecchio.** Si seleziona un intervallo sulla forma d'onda, gli si assegna uno dei 128 termini di otto tassonomie e si aggiunge una nota.
+- **Annotazione a orecchio.** Si seleziona un intervallo sulla forma d'onda, gli si assegna uno dei 128 termini di otto tassonomie e si aggiunge una nota. Ogni annotazione resta sulla forma d'onda come riquadro colorato.
 - **Forma e strati.** Sezioni di struttura con etichette libere, strati sincronici in cui ordinare le annotazioni, relazioni form-building fra gli elementi. Le relazioni fra elementi con una posizione nel tempo compaiono come archi. Strati e relazioni si ispirano all'Aural Sonology.
 - **Notazione.** Quindici segni spettromorfologici originali, da collocare su una corsia sotto la forma d'onda.
 - **In locale e senza rete.** Audio e progetti restano nel browser. L'app si installa e funziona offline, con l'interfaccia in italiano e in inglese.
@@ -18,7 +18,7 @@ Una web app per annotare a orecchio soundscape, field recording e musica elettro
 
 | | |
 |---|---|
-| ![Sei annotazioni in elenco accanto alla forma d'onda, con i segni di notazione e gli archi delle relazioni](docs/screenshots/waveform.png)<br>Le annotazioni, con notazione e relazioni sulla stessa linea del tempo | ![Le otto tassonomie e i primi termini della spettromorfologia di Smalley](docs/screenshots/vocabulary.png)<br>Il vocabolario, con una selezione pronta per il termine |
+| ![Sei annotazioni sulla forma d'onda e nell'elenco, con i segni di notazione e gli archi delle relazioni](docs/screenshots/waveform.png)<br>Le annotazioni, con notazione e relazioni sulla stessa linea del tempo | ![Le otto tassonomie e i primi termini della spettromorfologia di Smalley](docs/screenshots/vocabulary.png)<br>Il vocabolario, con una selezione pronta per il termine |
 | ![Tre sezioni in elenco e una quarta in preparazione](docs/screenshots/structure.png)<br>Le sezioni di struttura, coi tempi presi dalla selezione | ![La finestra che esporta un manifest IIIF](docs/screenshots/export-iiif.png)<br>L'esportazione IIIF |
 
 La registrazione nelle immagini è un paesaggio portuale sintetico, creato per questa pagina.
@@ -28,14 +28,14 @@ La registrazione nelle immagini è un paesaggio portuale sintetico, creato per q
 L'app è gratuita e si usa nel browser all'indirizzo **https://atelier.francescomariano.art/**.
 
 1. **Carica** un file audio in WAV, MP3, FLAC, OGG, M4A, AAC o AIFF. Lo decodifica il browser, e WAV e MP3 sono le scelte più sicure. Alcuni file `.m4a` dei Memo Vocali dell'iPhone usano il codec HE-AAC, e se la decodifica fallisce un avviso invita a convertirli in WAV o MP3.
-2. **Annota.** Trascina sulla forma d'onda per selezionare un intervallo e scegli un termine. Le note stanno nella scheda *Annotazioni*, le sezioni nella scheda *Struttura*, strati, segni e relazioni nei pannelli sotto la forma d'onda. Il pulsante *Spettrogramma* aggiunge uno spettrogramma a scala mel fino a 4 kHz.
+2. **Annota.** Trascina sulla forma d'onda per selezionare un intervallo e scegli un termine. Il riquadro che compare si sposta dall'etichetta e si ridimensiona dai bordi, e un clic sull'etichetta lo fa ascoltare fino alla fine. Sugli schermi a tocco i bordi compaiono toccando l'etichetta. Le note stanno nella scheda *Annotazioni*, le sezioni nella scheda *Struttura*, strati, segni e relazioni nei pannelli sotto la forma d'onda. Il pulsante *Spettrogramma* aggiunge uno spettrogramma a scala mel fino a 4 kHz.
 3. **Esporta** in JSON per continuare a lavorare, in PDF per stampare o consegnare, in IIIF per pubblicare.
 
 L'app salva il progetto nel browser circa un secondo dopo ogni modifica e riapre l'ultimo quando torni con lo stesso browser. Prima di chiudere la pagina o di iniziare un altro progetto conferma la nota che stai scrivendo, poi premi *Salva* nell'intestazione e aspetta la conferma verde.
 
 Per avere un backup, conserva il JSON esportato insieme al file audio originale. Per riprendere da lì scegli *Importa JSON* e apri il progetto, poi scegli *Seleziona audio* e carica la registrazione. L'importazione di un progetto già presente nel browser sostituisce la copia salvata, quindi esporta prima quella se ti serve.
 
-**Limiti noti della versione 2.1.2.** La forma d'onda mostra al massimo un riquadro colorato per volta, mentre gli elenchi e le esportazioni conservano ogni annotazione e ogni sezione. Lo spettrogramma lascia vuota la banda sopra i 4 kHz.
+**Limite noto della versione 2.1.3.** Lo spettrogramma lascia vuota la banda sopra i 4 kHz.
 
 ## Vocabolario controllato
 
@@ -214,7 +214,7 @@ Cita il software e il working paper. GitHub offre la citazione del software anch
   author  = {Mariano, Francesco},
   title   = {{Soundscape Annotation Atelier}},
   year    = {2026},
-  version = {2.1.2},
+  version = {2.1.3},
   url     = {https://github.com/francmo/soundscape-annotation-atelier},
   note    = {Web app, https://atelier.francescomariano.art/}
 }
