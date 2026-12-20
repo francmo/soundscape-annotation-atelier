@@ -7,13 +7,23 @@ import { Activity, Pause, Play, Square, ZoomIn, ZoomOut } from 'lucide-react'
 import { useProject } from '../hooks/useProject'
 import { useClasse } from '../hooks/useClasse'
 import { formatTime } from '../lib/format'
+import { followSinglePointer } from '../lib/singlePointer'
+import { dressRegions, hasTouch, layoutLabels, moveSpan, regionItems, regionKey, remoteItems, syncRegions, type TaggedRegion } from '../lib/waveformRegions'
 import NotationOverlay from './NotationOverlay'
 import RelationOverlay from './RelationOverlay'
 import PhaseOverlay from './PhaseOverlay'
 
+/** Bordi ed etichette dei riquadri, da rifare a ogni cambio di elenco o di zoom. */
+function arrangeRegions(ws: WaveSurfer, plugin: RegionsPlugin, activeKey: string | null) {
+  const regions = plugin.getRegions()
+  dressRegions(regions, activeKey)
+  layoutLabels(regions, ws.getWrapper().clientWidth, ws.getDuration())
+}
+
 export default function AudioWorkbench() {
   const { t } = useTranslation()
   const { audioUrl, project, setSelection, selection, updateAnnotation, updateStructure } = useProject()
+  const workbenchRef = useRef<HTMLDivElement>(null)
   const containerRef = useRef<HTMLDivElement>(null)
   const spectrogramRef = useRef<HTMLDivElement>(null)
   const wsRef = useRef<WaveSurfer | null>(null)
@@ -23,13 +33,16 @@ export default function AudioWorkbench() {
   // 'region-created' in modo sincrono, prima che la regione riceva il suo data, e il gestore
   // della selezione la scambierebbe per un trascinamento dell'utente.
   const programmaticRef = useRef(false)
+  // Riquadro scelto con un clic sull'etichetta o modificato per ultimo. I suoi bordi stanno
+  // sopra gli altri, e sugli schermi a tocco sono gli unici che si trascinano.
+  const activeKeyRef = useRef<string | null>(null)
   // Vero mentre l'utente trascina o ridimensiona una regione. Un ridisegno chiesto in quel
   // momento (per esempio da una modifica remota) aspetta la fine del gesto, così la regione
   // in mano all'utente resta al suo posto. Al rilascio parte l'ultima versione del disegno,
   // salvata a ogni esecuzione dell'effetto, quindi coi dati correnti.
   const interactingRef = useRef(false)
   const redrawPendingRef = useRef(false)
-  const latestApplyRef = useRef<(() => void) | null>(null)
+  const latestDrawRef = useRef<(() => void) | null>(null)
   const redrawTimerRef = useRef<number | null>(null)
   const { remote, colorOf, nicknameOf } = useClasse()
   const [isPlaying, setIsPlaying] = useState(false)
@@ -56,6 +69,15 @@ export default function AudioWorkbench() {
       url: audioUrl,
     })
     const regions = ws.registerPlugin(RegionsPlugin.create())
+    // Etichette e bordi vicini alla fine restano dentro la forma d'onda, altrimenti la
+    // allargherebbero e le corsie sotto perderebbero l'allineamento.
+    const regionsLayer = ws.getWrapper().querySelector<HTMLElement>('[part="regions-container"]')
+    if (regionsLayer) regionsLayer.style.overflow = 'hidden'
+    const activate = (key: string | null) => {
+      if (activeKeyRef.current === key) return
+      activeKeyRef.current = key
+      dressRegions(regions.getRegions(), key)
+    }
     if (spectrogramRef.current) {
       ws.registerPlugin(
         SpectrogramPlugin.create({
@@ -73,60 +95,120 @@ export default function AudioWorkbench() {
     // Selezione in verde smeraldo: contrasta con il blu delle sezioni di
     // struttura e con i colori delle annotazioni, così durante il trascinamento
     // resta sempre distinguibile.
-    regions.enableDragSelection({
+    const stopDragSelection = regions.enableDragSelection({
       color: 'rgba(16, 185, 129, 0.38)',
+    })
+    const wrapper = ws.getWrapper()
+    const listeners = new AbortController()
+    const pointerX = followSinglePointer(wrapper, listeners.signal)
+    const timeAt = (clientX: number) => {
+      const box = wrapper.getBoundingClientRect()
+      const ratio = box.width > 0 ? (clientX - box.left) / box.width : 0
+      return Math.min(Math.max(ratio, 0), 1) * ws.getDuration()
+    }
+    // Mentre si preme sulla forma d'onda o sulle corsie, la forma d'onda resta ferma. Durante
+    // l'ascolto scorrerebbe sotto il dito, e un trascinamento finirebbe lontano dal punto indicato.
+    const holdScroll = (e: PointerEvent) => {
+      if (e.button === 0) ws.options.autoScroll = false
+    }
+    const resumeScroll = () => {
+      ws.options.autoScroll = true
+    }
+    const capture = { capture: true, signal: listeners.signal }
+    workbenchRef.current?.addEventListener('pointerdown', holdScroll, capture)
+    document.addEventListener('pointerup', resumeScroll, capture)
+    document.addEventListener('pointercancel', resumeScroll, capture)
+
+    // La selezione in corso segue il puntatore. Il plugin la fa nascere già larga 5 px e poi
+    // somma gli spostamenti, quindi finirebbe dopo il punto di rilascio.
+    let unfollow = () => {}
+    regions.on('region-initialized', (region) => {
+      if (programmaticRef.current) return
+      const fromSec = region.start
+      unfollow = region.on('update', () => {
+        const toSec = timeAt(pointerX())
+        region.setOptions({ start: Math.min(fromSec, toSec), end: Math.max(fromSec, toSec) })
+      })
     })
 
     regions.on('region-created', (region) => {
-      if (programmaticRef.current) return
-      // Una nuova regione senza data esplicito è una "selection" creata via drag.
-      const data = (region as Region & { data?: { kind?: string } }).data
-      if (data?.kind === 'annotation') return
+      if (programmaticRef.current || regionKey(region)) return
+      // Qui e non al primo 'region-created' che arriva, perché durante la selezione può
+      // comparire l'annotazione di un altro partecipante.
+      unfollow()
+      // Il puntatore è tornato dov'era partito, quindi la selezione è vuota.
+      if (region.start === region.end) {
+        region.remove()
+        return
+      }
+      activate(null)
+      // Una nuova regione nata da un trascinamento è una "selection".
       if (selectionRegionRef.current && selectionRegionRef.current !== region) {
         selectionRegionRef.current.remove()
       }
       selectionRegionRef.current = region
-      ;(region as Region & { data?: { kind?: string } }).data = { kind: 'selection' }
+      ;(region as TaggedRegion).data = { kind: 'selection' }
       setSelection({ startSec: region.start, endSec: region.end })
     })
 
-    regions.on('region-update', () => {
+    // La durata di un riquadro cambia solo dai bordi. Uno spostamento contro l'inizio o la
+    // fine della registrazione lo ferma lì, mentre il plugin da solo lo accorcerebbe.
+    regions.on('region-update', (region, side) => {
       interactingRef.current = true
+      const lengthSec = (region as TaggedRegion).data?.lengthSec
+      if (side || lengthSec === undefined) return
+      const span = moveSpan(region.start, lengthSec, ws.getDuration())
+      if (span.startSec !== region.start || Math.abs(span.endSec - region.end) > 1e-6) {
+        region.setOptions({ start: span.startSec, end: span.endSec })
+      }
     })
 
-    regions.on('region-updated', (region) => {
+    regions.on('region-updated', (region, side) => {
       interactingRef.current = false
       if (redrawPendingRef.current) {
         redrawPendingRef.current = false
         // Dopo il rilascio React ha già scritto la posizione nuova e rieseguito l'effetto, che
-        // ha aggiornato latestApplyRef, quindi questo disegno parte dai dati correnti.
+        // ha aggiornato latestDrawRef, quindi questo disegno parte dai dati correnti.
         redrawTimerRef.current = window.setTimeout(() => {
           redrawTimerRef.current = null
           // Un nuovo gesto cominciato nel frattempo rimanda di nuovo il disegno al suo rilascio.
           if (interactingRef.current) redrawPendingRef.current = true
-          else latestApplyRef.current?.()
+          else latestDrawRef.current?.()
         }, 0)
       }
-      const data = (region as Region & { data?: { kind?: string; annotationId?: string; structureId?: string } }).data
+      const data = (region as TaggedRegion).data
+      activate(regionKey(region))
+      // Da un bordo cambia solo il suo estremo. L'altro resta com'è nel progetto, anche quando
+      // supera la fine dell'audio e il riquadro lo mostra ritagliato.
+      const times = {
+        ...(side !== 'end' && { startSec: region.start }),
+        ...(side !== 'start' && { endSec: region.end }),
+      }
       if (data?.kind === 'selection') {
         setSelection({ startSec: region.start, endSec: region.end })
-      } else if (data?.kind === 'annotation' && data.annotationId) {
-        updateAnnotation(data.annotationId, { startSec: region.start, endSec: region.end })
-      } else if (data?.kind === 'structure' && data.structureId) {
-        updateStructure(data.structureId, { startSec: region.start, endSec: region.end })
+      } else if (data?.kind === 'annotation' && data.id) {
+        updateAnnotation(data.id, times)
+      } else if (data?.kind === 'structure' && data.id) {
+        updateStructure(data.id, times)
       }
     })
 
     regions.on('region-clicked', (region, e) => {
       e.stopPropagation()
-      region.play()
+      activate(regionKey(region))
+      region.play(true)
     })
+    ws.on('interaction', () => activate(null))
 
     ws.on('play', () => setIsPlaying(true))
     ws.on('pause', () => setIsPlaying(false))
     ws.on('finish', () => setIsPlaying(false))
     ws.on('audioprocess', (time) => setCurrentTime(time))
     ws.on('seeking', (time) => setCurrentTime(time))
+
+    const relayout = () => arrangeRegions(ws, regions, activeKeyRef.current)
+    ws.on('zoom', relayout)
+    ws.on('redrawcomplete', relayout)
 
     wsRef.current = ws
     regionsRef.current = regions
@@ -138,112 +220,59 @@ export default function AudioWorkbench() {
       redrawTimerRef.current = null
       interactingRef.current = false
       redrawPendingRef.current = false
-      latestApplyRef.current = null
+      latestDrawRef.current = null
+      // Prima di togliere l'istanza si chiude un'eventuale selezione a metà, altrimenti il
+      // rilascio del puntatore la porterebbe nel progetto che arriva.
+      stopDragSelection()
+      listeners.abort()
       ws.destroy()
       wsRef.current = null
       regionsRef.current = null
       selectionRegionRef.current = null
+      activeKeyRef.current = null
       setWsInstance(null)
     }
   }, [audioUrl, setSelection, updateAnnotation, updateStructure])
 
-  // Sincronizza annotazioni e sezioni strutturali come regioni Wavesurfer.
+  // Sincronizza come regioni Wavesurfer annotazioni e sezioni proprie, più le annotazioni degli
+  // altri partecipanti della classe, in sola lettura. Dipende dai soli elenchi, così la scrittura
+  // dei metadati lascia fermi i riquadri.
+  const annotations = project?.annotations
+  const structure = project?.structure
   useEffect(() => {
     const regions = regionsRef.current
-    const ws = wsRef.current
-    if (!regions || !ws || !project) return
+    // Al cambio di audio questo effetto gira una volta con l'istanza di prima, mentre
+    // regionsRef è già quello nuovo. Il disegno aspetta la coppia giusta.
+    if (!wsInstance || wsInstance !== wsRef.current || !regions || !annotations || !structure) return
+    const items = [...regionItems(annotations, structure), ...remoteItems(remote, colorOf, nicknameOf)]
 
-    const apply = () => {
+    const draw = () => {
       // Il disegno vale solo per l'istanza che l'ha chiesto.
       if (regionsRef.current !== regions) return
       programmaticRef.current = true
       try {
-        draw()
+        syncRegions(regions, items, wsInstance.getDuration())
       } finally {
         programmaticRef.current = false
       }
+      arrangeRegions(wsInstance, regions, activeKeyRef.current)
     }
 
-    const draw = () => {
-      regions
-        .getRegions()
-        .filter((r) => {
-          const data = (r as Region & { data?: { kind?: string } }).data
-          return data?.kind !== 'selection'
-        })
-        .forEach((r) => r.remove())
-
-      project.annotations.forEach((ann) => {
-        const r = regions.addRegion({
-          start: ann.startSec,
-          end: ann.endSec,
-          color: `${ann.color}33`,
-          drag: true,
-          resize: true,
-          content: ann.termLabel,
-        })
-        ;(r as Region & { data?: { kind?: string; annotationId?: string } }).data = {
-          kind: 'annotation',
-          annotationId: ann.id,
-        }
-      })
-
-      project.structure.forEach((sect) => {
-        const baseColor = sect.color ?? '#38bdf8'
-        const r = regions.addRegion({
-          start: sect.startSec,
-          end: sect.endSec,
-          color: `${baseColor}40`,
-          drag: true,
-          resize: true,
-          content: `[${sect.label}]`,
-        })
-        ;(r as Region & { data?: { kind?: string; structureId?: string } }).data = {
-          kind: 'structure',
-          structureId: sect.id,
-        }
-      })
-
-      // Annotazioni degli altri partecipanti della classe, in sola lettura. La regione lascia
-      // passare il puntatore, così sotto restano raggiungibili le regioni proprie e la
-      // selezione a trascinamento; la nota dell'autore, condivisa con la classe, compare al
-      // passaggio del puntatore sull'etichetta.
-      remote.forEach((ann) => {
-        const r = regions.addRegion({
-          start: ann.startSec,
-          end: ann.endSec,
-          color: `${colorOf(ann.author)}2e`,
-          drag: false,
-          resize: false,
-          content: `${nicknameOf(ann.author)}: ${ann.termLabel}`,
-        })
-        if (r.element) r.element.style.pointerEvents = 'none'
-        if (ann.note && r.content) {
-          r.content.style.pointerEvents = 'auto'
-          r.content.title = ann.note
-        }
-        ;(r as Region & { data?: { kind?: string; remoteId?: string } }).data = {
-          kind: 'remote',
-          remoteId: ann.id,
-        }
-      })
-    }
-
-    latestApplyRef.current = apply
-    if (ws.getDuration() > 0) {
+    latestDrawRef.current = draw
+    if (wsInstance.getDuration() > 0) {
       if (interactingRef.current) redrawPendingRef.current = true
       else {
         // Il disegno coi dati nuovi rende superfluo quello rimandato al rilascio.
         if (redrawTimerRef.current !== null) window.clearTimeout(redrawTimerRef.current)
         redrawTimerRef.current = null
-        apply()
+        draw()
       }
       return
     }
-    // Prima di ready il disegno aspetta l'audio; la funzione restituita da once toglie
-    // l'attesa se l'effetto riparte prima, così le attese restano una per volta.
-    return ws.once('ready', apply)
-  }, [project, project?.annotations, project?.structure, remote, colorOf, nicknameOf])
+    // Prima di ready il disegno aspetta l'audio. La funzione restituita da once toglie
+    // l'attesa se l'effetto riparte prima, così ne resta una per volta.
+    return wsInstance.once('ready', draw)
+  }, [wsInstance, annotations, structure, remote, colorOf, nicknameOf])
 
   // Rimuove la regione di selezione quando lo stato selection è azzerato.
   useEffect(() => {
@@ -271,7 +300,7 @@ export default function AudioWorkbench() {
   if (!audioUrl) return null
 
   return (
-    <div className="bg-slate-900/40 border border-slate-800 rounded-xl p-4">
+    <div ref={workbenchRef} className="bg-slate-900/40 border border-slate-800 rounded-xl p-4">
       <div ref={containerRef} className="rounded-lg overflow-hidden bg-slate-950/50 touch-none select-none" />
       <div
         ref={spectrogramRef}
@@ -352,6 +381,7 @@ export default function AudioWorkbench() {
         ) : (
           <span>{t('workbench.noSelection')}</span>
         )}
+        {(annotations?.length || structure?.length) ? <p className="mt-1">{t(hasTouch() ? 'workbench.regionsHintTouch' : 'workbench.regionsHint')}</p> : null}
       </div>
     </div>
   )
