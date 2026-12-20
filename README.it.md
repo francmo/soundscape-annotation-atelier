@@ -35,7 +35,7 @@ L'app salva il progetto nel browser circa un secondo dopo ogni modifica e riapre
 
 Per avere un backup, conserva il JSON esportato insieme al file audio originale. Per riprendere da lì scegli *Importa JSON* e apri il progetto, poi scegli *Seleziona audio* e carica la registrazione. L'importazione di un progetto già presente nel browser sostituisce la copia salvata, quindi esporta prima quella se ti serve.
 
-**Limite noto della versione 2.1.3.** Lo spettrogramma lascia vuota la banda sopra i 4 kHz.
+**Limite noto della versione 2.1.4.** Lo spettrogramma lascia vuota la banda sopra i 4 kHz.
 
 ## Vocabolario controllato
 
@@ -214,7 +214,7 @@ Cita il software e il working paper. GitHub offre la citazione del software anch
   author  = {Mariano, Francesco},
   title   = {{Soundscape Annotation Atelier}},
   year    = {2026},
-  version = {2.1.3},
+  version = {2.1.4},
   url     = {https://github.com/francmo/soundscape-annotation-atelier},
   note    = {Web app, https://atelier.francescomariano.art/}
 }

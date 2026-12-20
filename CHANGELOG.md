@@ -2,6 +2,13 @@
 
 All notable changes to the Soundscape Annotation Atelier. Dates are those of the release commits.
 
+## 2.1.4 - 2026-12-20
+
+### Fixed
+
+- A section or annotation that lay past the end of the recording gets its full region back as soon as its times are corrected. In 2.1.3 it stayed a thin line until the project was opened again.
+- Labels crowded at the end of the waveform move back to the left, so each one stays within reach.
+
 ## 2.1.3 - 2026-12-20
 
 ### Fixed
