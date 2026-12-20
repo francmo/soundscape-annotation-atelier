@@ -26,6 +26,7 @@ Main third-party software used by the app, each under its own license
 - jsPDF and jsPDF-AutoTable (MIT), with canvg (MIT), DOMPurify (MPL-2.0 or
   Apache-2.0) and html2canvas (MIT)
 - Lucide (ISC)
+- supabase-js (MIT), for the shared class
 - Tailwind CSS (MIT)
 - uuid (MIT)
 - Workbox, through vite-plugin-pwa (MIT)

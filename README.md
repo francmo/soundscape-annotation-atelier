@@ -4,6 +4,10 @@ A web app for annotating soundscapes, field recordings and electroacoustic music
 
 **[Open the app](https://atelier.francescomariano.art/)** | [Changelog](CHANGELOG.md) | [Versione italiana](README.it.md)
 
+**On this branch, a shared listening class.** A teacher opens a class on a recording and shares its six-character code. Students join with a nickname and the same audio file, and each participant sees the others' annotations arrive live on the waveform. The published app is built from `main`, so the class lives only here.
+
+**Where the data goes.** The audio stays on each device. Supabase stores the title and code of the class, the fingerprint of the audio file, anonymous user IDs, nicknames, annotations with their notes, and timestamps. Row level security lets only the participants of a class read them. Joining also shares the annotations already in the open project. Closing a class deletes its annotations at once, and the class with its nicknames within two days. A class left open, and anonymous IDs no longer in use, are deleted after 30 days. The schema and its policies are in [`supabase/migrations/0001_classe.sql`](supabase/migrations/0001_classe.sql).
+
 ![Loading a recording, selecting a range, choosing the term Biophony, adding a note and saving the project](docs/screenshots/annotate.gif)
 
 ## What it does
@@ -11,7 +15,7 @@ A web app for annotating soundscapes, field recordings and electroacoustic music
 - **Annotation by ear.** Select a time range on the waveform, tag it with one of 128 terms from eight taxonomies, add a note. Each annotation stays on the waveform as a coloured region.
 - **Form and layers.** Give structural sections your own labels, organise annotations into synchronic layers, and link elements with form-building relations. Relations between timed elements appear as arcs on the timeline.
 - **Notation.** Place 15 original spectromorphological signs on a lane under the waveform.
-- **Local and offline.** Audio and projects stay in the browser. The app can be installed and works offline, with an interface in English and Italian.
+- **Local and offline.** Audio and projects stay in the browser, apart from what you share in a class. The app can be installed and works offline, with an interface in English and Italian.
 - **Open formats.** JSON that can be imported again, a print-ready PDF, and a IIIF Presentation 3.0 manifest linked to a SKOS vocabulary.
 
 ## Screenshots
@@ -164,7 +168,9 @@ npm run dev
 
 In development the notation and phase lanes show sample content until the project has its own. Run `npm run build` and then `npm run preview` to see the app as it is published.
 
-Built with React 19, TypeScript, Vite 8, Tailwind CSS 4, wavesurfer.js 7, i18next, idb, jsPDF and vite-plugin-pwa.
+To run the class, clone with `--branch classe-supabase`, apply [`supabase/migrations/0001_classe.sql`](supabase/migrations/0001_classe.sql) to a Supabase project with anonymous sign-ins enabled, and set `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` in `.env.local`.
+
+Built with React 19, TypeScript, Vite 8, Tailwind CSS 4, wavesurfer.js 7, i18next, idb, jsPDF and vite-plugin-pwa. The class uses supabase-js.
 
 ## How to cite
 

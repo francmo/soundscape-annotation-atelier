@@ -4,6 +4,10 @@ Una web app per annotare a orecchio soundscape, field recording e musica elettro
 
 **[Apri l'app](https://atelier.francescomariano.art/)** | [Changelog](CHANGELOG.md) (in inglese) | [English version](README.md)
 
+**Su questo ramo, la classe d'ascolto condivisa.** Un docente apre una classe su una registrazione e ne dà il codice di sei caratteri. Gli studenti entrano con un soprannome e lo stesso file audio, e ciascuno vede arrivare dal vivo le annotazioni degli altri sulla forma d'onda. L'app pubblicata nasce da `main`, quindi la classe vive solo qui.
+
+**Dove vanno i dati.** L'audio resta sul dispositivo di ciascuno. Supabase conserva titolo e codice della classe, impronta del file audio, identificativi anonimi, soprannomi, date e annotazioni con le note. Le regole di accesso per riga li fanno leggere ai soli partecipanti della classe. Entrando si condividono anche le annotazioni già presenti nel progetto aperto. La chiusura di una classe cancella subito le sue annotazioni, ed entro due giorni la classe coi soprannomi. Una classe lasciata aperta e gli identificativi anonimi che nessuno usa più si cancellano dopo 30 giorni. Lo schema e le regole sono in [`supabase/migrations/0001_classe.sql`](supabase/migrations/0001_classe.sql).
+
 ![Caricamento di una registrazione, selezione di un intervallo, scelta del termine Biophony, nota e salvataggio del progetto](docs/screenshots/annotate.gif)
 
 ## Che cosa fa
@@ -11,7 +15,7 @@ Una web app per annotare a orecchio soundscape, field recording e musica elettro
 - **Annotazione a orecchio.** Si seleziona un intervallo sulla forma d'onda, gli si assegna uno dei 128 termini di otto tassonomie e si aggiunge una nota. Ogni annotazione resta sulla forma d'onda come riquadro colorato.
 - **Forma e strati.** Sezioni di struttura con etichette libere, strati sincronici in cui ordinare le annotazioni, relazioni form-building fra gli elementi. Le relazioni fra elementi con una posizione nel tempo compaiono come archi. Strati e relazioni si ispirano all'Aural Sonology.
 - **Notazione.** Quindici segni spettromorfologici originali, da collocare su una corsia sotto la forma d'onda.
-- **In locale e senza rete.** Audio e progetti restano nel browser. L'app si installa e funziona offline, con l'interfaccia in italiano e in inglese.
+- **In locale e senza rete.** Audio e progetti restano nel browser, tranne ciò che si condivide in una classe. L'app si installa e funziona offline, con l'interfaccia in italiano e in inglese.
 - **Formati aperti.** JSON che si può importare di nuovo, PDF pronto per la stampa e manifest IIIF Presentation 3.0 collegato a un vocabolario SKOS.
 
 ## Schermate
@@ -201,9 +205,11 @@ npm run dev
 
 In sviluppo le corsie della notazione e delle fasi mostrano contenuti di prova finché il progetto non ha i suoi. Per vedere l'app com'è pubblicata si lancia `npm run build` e poi `npm run preview`.
 
+Per provare la classe si clona con `--branch classe-supabase`, si applica [`supabase/migrations/0001_classe.sql`](supabase/migrations/0001_classe.sql) a un progetto Supabase con gli accessi anonimi attivi e si scrivono `VITE_SUPABASE_URL` e `VITE_SUPABASE_PUBLISHABLE_KEY` in `.env.local`.
+
 Il deploy parte da solo su Vercel a ogni push su `main`. `vercel.json` aggiunge CORS e cache alle risorse `/iiif/` e `/vocab/` e il rewrite `/vocab/:id` verso `/vocab/:id.json`.
 
-Costruita con React 19, TypeScript, Vite 8, Tailwind CSS 4, wavesurfer.js 7, i18next, idb, jsPDF e vite-plugin-pwa.
+Costruita con React 19, TypeScript, Vite 8, Tailwind CSS 4, wavesurfer.js 7, i18next, idb, jsPDF e vite-plugin-pwa. La classe usa supabase-js.
 
 ## Come citare
 
