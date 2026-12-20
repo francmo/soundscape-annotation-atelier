@@ -216,7 +216,7 @@ export default function AudioWorkbench() {
     const draw = () => {
       programmaticRef.current = true
       try {
-        syncRegions(regions, items)
+        syncRegions(regions, items, wsInstance.getDuration())
       } finally {
         programmaticRef.current = false
       }

@@ -30,7 +30,7 @@ export interface RegionData {
   color?: string
   /** Durata del riquadro, conservata quando lo si sposta. */
   lengthSec?: number
-  /** Vero per una voce senza durata, che il plugin disegna come una linea senza bordi. */
+  /** Vero per un riquadro nato senza durata, che il plugin disegna come una linea senza bordi. */
   point?: boolean
 }
 
@@ -81,10 +81,12 @@ const LABEL_MAX_SHIFT = 160
 
 /** Dispone le etichette in modo che ognuna resti raggiungibile. Ognuna va sulla prima fila
  * libera. Con le file tutte occupate scorre a destra, accanto all'etichetta che finisce prima
- * se è vicina, altrimenti sopra un'altra, di cui lascia scoperto l'inizio. Il risultato segue
- * l'ordine d'ingresso. */
+ * se è vicina, altrimenti sopra un'altra, di cui lascia scoperto l'inizio. In fondo alla forma
+ * d'onda, dove lo spazio finisce, le etichette della fila arretrano. Il risultato segue l'ordine
+ * d'ingresso. */
 export function arrangeLabels(spans: LabelSpan[], maxRows: number, totalWidth: number): LabelPlace[] {
   const lasts: LabelSpan[] = []
+  const rows: number[][] = []
   const places: LabelPlace[] = spans.map(({ left }) => ({ row: 0, left }))
   const order = spans.map((_, i) => i).sort((a, b) => spans[a].left - spans[b].left || a - b)
   for (const i of order) {
@@ -96,7 +98,7 @@ export function arrangeLabels(spans: LabelSpan[], maxRows: number, totalWidth: n
       const beside = lasts.map((last) => last.left + last.width + LABEL_GAP)
       const nearest = Math.min(...beside)
       const fits = nearest - anchor <= LABEL_MAX_SHIFT && nearest + width <= totalWidth
-      const over = lasts.map((last) => Math.min(totalWidth - LABEL_PEEK, Math.max(anchor, last.left + LABEL_PEEK)))
+      const over = lasts.map((last) => Math.max(anchor, last.left + LABEL_PEEK))
       const choices = fits ? beside : over
       left = Math.min(...choices)
       row = choices.indexOf(left)
@@ -104,6 +106,14 @@ export function arrangeLabels(spans: LabelSpan[], maxRows: number, totalWidth: n
     const end = Math.max(left + width, row < lasts.length ? lasts[row].left + lasts[row].width : 0)
     lasts[row] = { left, width: end - left }
     places[i] = { row, left }
+    ;(rows[row] ??= []).push(i)
+  }
+  for (const row of rows) {
+    let limit = totalWidth - LABEL_PEEK
+    for (const i of row.reverse()) {
+      places[i].left = Math.max(0, Math.min(places[i].left, limit))
+      limit = places[i].left - LABEL_PEEK
+    }
   }
   return places
 }
@@ -202,7 +212,8 @@ function labelOf(region: Region): HTMLElement | null {
 
 /** Allinea i riquadri agli elenchi del progetto e tocca solo quelli cambiati, così una nota
  * scritta o un riquadro appena spostato lasciano fermi gli altri. */
-export function syncRegions(plugin: RegionsPlugin, items: RegionItem[]): void {
+export function syncRegions(plugin: RegionsPlugin, items: RegionItem[], durationSec: number): void {
+  const inside = (sec: number) => Math.min(Math.max(sec, 0), durationSec)
   const drawn = new Map<string, TaggedRegion>()
   for (const region of plugin.getRegions() as TaggedRegion[]) {
     const key = regionKey(region)
@@ -214,23 +225,25 @@ export function syncRegions(plugin: RegionsPlugin, items: RegionItem[]): void {
     const key = `${item.kind}:${item.id}`
     const region = drawn.get(key)
     const data = region?.data
-    const point = item.startSec === item.endSec
+    const start = inside(item.startSec)
+    const end = inside(item.endSec)
+    // Il plugin sceglie alla nascita fra un punto senza bordi e un intervallo, e guarda i tempi
+    // dentro l'audio. Un intervallo tutto oltre la fine nasce quindi come punto.
+    const point = start === end
     drawn.delete(key)
     if (region && data && data.label === item.label && data.color === item.color && data.point === point) {
-      if (region.start !== item.startSec || region.end !== item.endSec) {
-        region.setOptions({ start: item.startSec, end: item.endSec })
-      }
+      if (region.start !== start || region.end !== end) region.setOptions({ start, end })
       data.lengthSec = region.end - region.start
       continue
     }
     region?.remove()
     const created: TaggedRegion = plugin.addRegion({
-      start: item.startSec,
-      end: item.endSec,
+      start,
+      end,
       color: `${item.color}${item.kind === 'annotation' ? '33' : '40'}`,
       drag: true,
       resize: true,
-      minLength: Math.min(MIN_LENGTH_SEC, item.endSec - item.startSec),
+      minLength: Math.min(MIN_LENGTH_SEC, end - start),
       content: createLabel(item.label, item.color),
     })
     created.data = {

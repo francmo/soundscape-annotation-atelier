@@ -36,9 +36,11 @@ describe('arrangeLabels', () => {
     ])
   })
 
-  it('alla fine della forma d onda lascia visibile un pezzo di ogni etichetta', () => {
-    const places = arrangeLabels([{ left: 40, width: 60 }, { left: 40, width: 60 }, { left: 40, width: 60 }], 1, 100)
-    expect(places.map((p) => p.left)).toEqual([40, 68, 72])
+  it('in fondo alla forma d onda le etichette arretrano e ognuna conserva il suo pezzo scoperto', () => {
+    const spans = Array.from({ length: 3 }, () => ({ left: 40, width: 60 }))
+    expect(arrangeLabels(spans, 1, 100).map((p) => p.left)).toEqual([16, 44, 72])
+    const lontana = [{ left: 0, width: 60 }, ...Array.from({ length: 4 }, () => ({ left: 740, width: 60 }))]
+    expect(arrangeLabels(lontana, 1, 800).map((p) => p.left)).toEqual([0, 688, 716, 744, 772])
   })
 
   it('una etichetta corta sopra una lunga tiene conto di dove finisce la lunga', () => {
